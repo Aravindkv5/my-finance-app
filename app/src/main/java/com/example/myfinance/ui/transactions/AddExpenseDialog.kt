@@ -1,0 +1,285 @@
+package com.example.myfinance.ui.transactions
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.TrendingDown
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.myfinance.data.Category
+
+@Composable
+fun AddExpenseDialog(
+    categories: List<Category>,
+    onDismiss: () -> Unit,
+    onConfirm: (amount: Double, merchant: String, account: String, categoryId: Int?, paymentMode: String, transactionType: String) -> Unit
+) {
+    var transactionType by remember { mutableStateOf("EXPENSE") }
+    var amountText by remember { mutableStateOf("") }
+    var merchantText by remember { mutableStateOf("") }
+    var accountText by remember { mutableStateOf("Cash") }
+    var selectedPaymentMode by remember { mutableStateOf("CASH") }
+    var selectedCategoryId by remember { mutableStateOf<Int?>(categories.firstOrNull()?.id) }
+    var categoryDropdownExpanded by remember { mutableStateOf(false) }
+
+    val selectedCategory = categories.find { it.id == selectedCategoryId }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (transactionType == "INCOME") "Add New Income" else "Add New Expense",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                // Transaction Type Toggle (Expense vs Income)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilterChip(
+                        selected = transactionType == "EXPENSE",
+                        onClick = {
+                            transactionType = "EXPENSE"
+                        },
+                        label = { Text("Expense", fontWeight = FontWeight.Bold) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.TrendingDown,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    FilterChip(
+                        selected = transactionType == "INCOME",
+                        onClick = {
+                            transactionType = "INCOME"
+                            val salaryCat = categories.find { it.name.equals("Salary", ignoreCase = true) || it.name.equals("Income", ignoreCase = true) }
+                            if (salaryCat != null) {
+                                selectedCategoryId = salaryCat.id
+                            }
+                        },
+                        label = { Text("Income", fontWeight = FontWeight.Bold) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFFE8F5E9),
+                            selectedLabelColor = Color(0xFF2E7D32),
+                            selectedLeadingIconColor = Color(0xFF2E7D32)
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text("Amount (₹)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = merchantText,
+                    onValueChange = { merchantText = it },
+                    label = { Text(if (transactionType == "INCOME") "Source / Description (e.g. Salary, Bonus)" else "Merchant / Description") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Payment Mode Selector
+                Column {
+                    Text(
+                        text = "Payment Mode",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.padding(top = 4.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        listOf(
+                            Triple("UPI", "UPI", Icons.Rounded.QrCodeScanner),
+                            Triple("CARD", "Card", Icons.Rounded.CreditCard),
+                            Triple("CASH", "Cash", Icons.Rounded.Payments)
+                        ).forEach { (modeKey, label, icon) ->
+                            FilterChip(
+                                selected = selectedPaymentMode == modeKey,
+                                onClick = {
+                                    selectedPaymentMode = modeKey
+                                    if (modeKey == "CASH" && accountText.isBlank()) {
+                                        accountText = "Cash"
+                                    }
+                                },
+                                label = { Text(label) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = accountText,
+                    onValueChange = { accountText = it },
+                    label = { Text("Account / Wallet (e.g. Cash, HDFC, Paytm)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Category selector dropdown
+                Column {
+                    Text(
+                        text = "Category",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.padding(top = 4.dp))
+                    Box {
+                        OutlinedButton(
+                            onClick = { categoryDropdownExpanded = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    val color = selectedCategory?.color?.let { Color(it) } ?: Color.Gray
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(color)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(selectedCategory?.name ?: "Uncategorized")
+                                }
+                                Text("▼", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = categoryDropdownExpanded,
+                            onDismissRequest = { categoryDropdownExpanded = false }
+                        ) {
+                            categories.forEach { category ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            val color = category.color?.let { Color(it) } ?: Color.Gray
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(color)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(category.name)
+                                        }
+                                    },
+                                    onClick = {
+                                        selectedCategoryId = category.id
+                                        categoryDropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val amount = amountText.toDoubleOrNull()
+                    if (amount != null && merchantText.isNotBlank()) {
+                        onConfirm(amount, merchantText.trim(), accountText.trim(), selectedCategoryId, selectedPaymentMode, transactionType)
+                    }
+                },
+                enabled = amountText.toDoubleOrNull() != null && merchantText.isNotBlank(),
+                colors = if (transactionType == "INCOME") {
+                    ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF2E7D32),
+                        contentColor = Color.White
+                    )
+                } else {
+                    ButtonDefaults.buttonColors()
+                }
+            ) {
+                Text(if (transactionType == "INCOME") "Add Income" else "Add Expense")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}

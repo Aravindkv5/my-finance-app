@@ -1,0 +1,817 @@
+package com.example.myfinance.ui.dashboard
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.TrendingDown
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.myfinance.data.Category
+import com.example.myfinance.data.Expense
+import com.example.myfinance.ui.components.ExportIconButton
+import com.example.myfinance.ui.theme.MyFinanceTheme
+import com.example.myfinance.ui.transactions.PaymentModeBadge
+import com.example.myfinance.ui.viewmodel.CategoryBreakdown
+import com.example.myfinance.ui.viewmodel.DashboardUiState
+import com.example.myfinance.ui.viewmodel.PaymentModeBreakdown
+import com.example.myfinance.ui.viewmodel.Timeframe
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun DashboardScreen(
+    state: DashboardUiState,
+    selectedTimeframe: Timeframe,
+    onTimeframeSelected: (Timeframe) -> Unit,
+    onNavigateToTransactions: () -> Unit,
+    onExpenseClick: (Expense) -> Unit,
+    onAddExpenseClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onCategoryClick: (Int) -> Unit = {},
+    onPaymentModeClick: (String) -> Unit = {},
+    onShareCsvClick: () -> Unit = {},
+    onSaveCsvClick: () -> Unit = {},
+    onImportCsvClick: () -> Unit = {},
+    onOpenThemeDialog: () -> Unit = {},
+) {
+    val currencyFormat = remember { NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN")) }
+
+    val animatedTotalExpenses by animateFloatAsState(
+        targetValue = state.totalExpenses.toFloat(),
+        animationSpec = tween(durationMillis = 1000),
+        label = "TotalExpensesAnimation"
+    )
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 16.dp, bottom = 88.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Header
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Dashboard & Analytics",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Overview of your finances & spending",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ExportIconButton(
+                        onShareCsv = onShareCsvClick,
+                        onSaveCsv = onSaveCsvClick,
+                        onImportCsv = onImportCsvClick,
+                        onOpenThemeDialog = onOpenThemeDialog
+                    )
+
+                    FloatingActionButton(
+                        onClick = onAddExpenseClick,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(imageVector = Icons.Rounded.Add, contentDescription = "Add Expense")
+                    }
+                }
+            }
+        }
+
+        // Timeframe Selector Chips
+        item {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Timeframe.entries.forEach { timeframe ->
+                    val label = when (timeframe) {
+                        Timeframe.ALL -> "All Time"
+                        Timeframe.THIS_MONTH -> "This Month"
+                        Timeframe.THIS_WEEK -> "This Week"
+                    }
+                    FilterChip(
+                        selected = selectedTimeframe == timeframe,
+                        onClick = { onTimeframeSelected(timeframe) },
+                        label = { Text(label) },
+                        leadingIcon = if (selectedTimeframe == timeframe) {
+                            { Icon(Icons.Rounded.DateRange, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null
+                    )
+                }
+            }
+        }
+
+        // Summary Card: Total Expenses Hero Card
+        item {
+            ElevatedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "TOTAL EXPENSES",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f),
+                            letterSpacing = 1.2.sp
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.TrendingDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = currencyFormat.format(animatedTotalExpenses.toDouble()),
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = "Transactions",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.7f)
+                            )
+                            Text(
+                                text = state.transactionCount.toString(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+
+                        Column {
+                            Text(
+                                text = "Avg. Expense",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.7f)
+                            )
+                            Text(
+                                text = currencyFormat.format(state.averageExpense),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+
+                        if (state.highestExpense != null) {
+                            Column {
+                                Text(
+                                    text = "Max Expense",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.7f)
+                                )
+                                Text(
+                                    text = currencyFormat.format(state.highestExpense.amount),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Top Spending Category Insight Card
+        if (state.topCategoryBreakdown != null) {
+            item {
+                val top = state.topCategoryBreakdown
+                val catColor = top.category.color?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
+                        .clickable {
+                            onCategoryClick(top.category.id)
+                            onNavigateToTransactions()
+                        },
+                    shape = RoundedCornerShape(24.dp),
+                    elevation = CardDefaults.elevatedCardElevation(defaultElevation = 4.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = catColor.copy(alpha = 0.12f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = null,
+                                    tint = catColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "TOP SPENDING CATEGORY",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = catColor,
+                                    letterSpacing = 1.sp
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Text(
+                                text = "${top.category.name}: ${currencyFormat.format(top.totalAmount)}",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            Text(
+                                text = "Accounts for ${(top.percentage * 100).toInt()}% of overall spending across ${top.transactionCount} transactions.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = "Filter transactions",
+                            tint = catColor
+                        )
+                    }
+                }
+            }
+        }
+
+        // Payment Mode Breakdown Card (Interactive Filtering)
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth().animateItem(),
+                shape = RoundedCornerShape(24.dp),
+                elevation = CardDefaults.elevatedCardElevation(defaultElevation = 4.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.PieChart,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Payment Mode Distribution",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "Tap to filter",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    if (state.paymentModeBreakdowns.isEmpty()) {
+                        Text(
+                            text = "No mode distribution available.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        state.paymentModeBreakdowns.forEach { modeBreakdown ->
+                            PaymentModeBreakdownRow(
+                                breakdown = modeBreakdown,
+                                currencyFormat = currencyFormat,
+                                onClick = {
+                                    onPaymentModeClick(modeBreakdown.mode)
+                                    onNavigateToTransactions()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Category Breakdown Card (Interactive Filtering)
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth().animateItem(),
+                shape = RoundedCornerShape(24.dp),
+                elevation = CardDefaults.elevatedCardElevation(defaultElevation = 4.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Category,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Category Breakdown",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "Tap to filter",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    if (state.categoryBreakdowns.isEmpty()) {
+                        Text(
+                            text = "No expenses recorded for this timeframe.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        state.categoryBreakdowns.forEach { breakdown ->
+                            CategoryBreakdownRow(
+                                breakdown = breakdown,
+                                currencyFormat = currencyFormat,
+                                onClick = {
+                                    onCategoryClick(breakdown.category.id)
+                                    onNavigateToTransactions()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recent SMS Transactions Section Header
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Recent Transactions",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+
+                TextButton(onClick = onNavigateToTransactions) {
+                    Text(text = "View All")
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
+        // Recent Transactions List Items
+        if (state.recentExpenses.isEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth().animateItem(),
+                    shape = RoundedCornerShape(24.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No recent transactions found.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(state.recentExpenses, key = { it.id }) { expense ->
+                ExpenseItemCard(
+                    expense = expense,
+                    onClick = { onExpenseClick(expense) },
+                    currencyFormat = currencyFormat,
+                    modifier = Modifier.animateItem()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PaymentModeBreakdownRow(
+    breakdown: PaymentModeBreakdown,
+    currencyFormat: NumberFormat,
+    onClick: () -> Unit = {}
+) {
+    val (label, icon, color) = when (breakdown.mode.uppercase()) {
+        "UPI" -> Triple("UPI", Icons.Rounded.QrCodeScanner, Color(0xFF7C4DFF))
+        "CASH" -> Triple("Cash", Icons.Rounded.Payments, Color(0xFF2E7D32))
+        else -> Triple("Card", Icons.Rounded.CreditCard, Color(0xFF0288D1))
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = color,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "(${breakdown.transactionCount} txns)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = currencyFormat.format(breakdown.totalAmount),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                )
+            }
+        }
+
+        var progress by remember { mutableStateOf(0f) }
+        val animatedProgress by animateFloatAsState(
+            targetValue = progress,
+            animationSpec = tween(durationMillis = 1000),
+            label = "ProgressAnimation"
+        )
+        LaunchedEffect(breakdown.percentage) {
+            progress = breakdown.percentage
+        }
+
+        LinearProgressIndicator(
+            progress = { animatedProgress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp)),
+            color = color,
+            trackColor = color.copy(alpha = 0.2f)
+        )
+    }
+}
+
+@Composable
+fun CategoryBreakdownRow(
+    breakdown: CategoryBreakdown,
+    currencyFormat: NumberFormat,
+    onClick: () -> Unit = {}
+) {
+    val categoryColor = breakdown.category.color?.let { Color(it) }
+        ?: MaterialTheme.colorScheme.primary
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(categoryColor)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = breakdown.category.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "(${breakdown.transactionCount})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = currencyFormat.format(breakdown.totalAmount),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                )
+            }
+        }
+
+        var progress by remember { mutableStateOf(0f) }
+        val animatedProgress by animateFloatAsState(
+            targetValue = progress,
+            animationSpec = tween(durationMillis = 1000),
+            label = "ProgressAnimation"
+        )
+        LaunchedEffect(breakdown.percentage) {
+            progress = breakdown.percentage
+        }
+
+        LinearProgressIndicator(
+            progress = { animatedProgress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp)),
+            color = categoryColor,
+            trackColor = categoryColor.copy(alpha = 0.2f)
+        )
+    }
+}
+
+@Composable
+fun ExpenseItemCard(
+    expense: Expense,
+    onClick: () -> Unit,
+    currencyFormat: NumberFormat,
+    modifier: Modifier = Modifier
+) {
+    val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy • h:mm a", Locale.US) }
+    val isIncome = expense.transactionType == "INCOME"
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable { onClick() },
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (isIncome) Color(0xFFE8F5E9) else MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isIncome) Icons.AutoMirrored.Rounded.TrendingUp else Icons.AutoMirrored.Rounded.ReceiptLong,
+                            contentDescription = null,
+                            tint = if (isIncome) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = expense.merchantName ?: "Unknown Merchant",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PaymentModeBadge(paymentMode = expense.paymentMode)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "${expense.account} • ${dateFormat.format(Date(expense.date))}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Text(
+                text = if (isIncome) "+ ${currencyFormat.format(expense.amount)}" else "- ${currencyFormat.format(expense.amount)}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (isIncome) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun DashboardScreenPreview() {
+    MyFinanceTheme {
+        DashboardScreen(
+            state = DashboardUiState(
+                totalSpent = 310.84,
+                totalIncome = 50000.0,
+                totalExpenses = 310.84,
+                netBalance = 49689.16,
+                transactionCount = 6,
+                averageExpense = 51.80,
+                highestExpense = Expense(1, 120.0, System.currentTimeMillis(), "CHASE", "Electric Utility"),
+                categoryBreakdowns = listOf(
+                    CategoryBreakdown(Category(1, "Food", 0xFFEF5350.toInt()), 37.15, 0.12f, 2),
+                    CategoryBreakdown(Category(2, "Bills & Utilities", 0xFFFFA726.toInt()), 120.0, 0.38f, 1),
+                    CategoryBreakdown(Category(3, "Shopping", 0xFFAB47BC.toInt()), 89.99, 0.29f, 1)
+                ),
+                paymentModeBreakdowns = listOf(
+                    PaymentModeBreakdown("UPI", 150.0, 0.48f, 3),
+                    PaymentModeBreakdown("CARD", 120.0, 0.38f, 2),
+                    PaymentModeBreakdown("CASH", 40.84, 0.14f, 1)
+                ),
+                topCategoryBreakdown = CategoryBreakdown(Category(2, "Bills & Utilities", 0xFFFFA726.toInt()), 120.0, 0.38f, 1),
+                recentExpenses = listOf(
+                    Expense(1, 4.75, System.currentTimeMillis(), "V-1234", "Starbucks", paymentMode = "UPI"),
+                    Expense(2, 18.50, System.currentTimeMillis() - 86400000, "Cash", "Uber", paymentMode = "CASH")
+                )
+            ),
+            selectedTimeframe = Timeframe.ALL,
+            onTimeframeSelected = {},
+            onNavigateToTransactions = {},
+            onCategoryClick = {},
+            onPaymentModeClick = {},
+            onExpenseClick = {},
+            onAddExpenseClick = {}
+        )
+    }
+}

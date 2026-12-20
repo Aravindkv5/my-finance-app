@@ -1,0 +1,134 @@
+package com.example.myfinance
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.myfinance.data.AppDatabase
+import com.example.myfinance.data.ExpenseRepository
+import com.example.myfinance.ui.navigation.MainAdaptiveApp
+import com.example.myfinance.ui.theme.MyFinanceTheme
+import com.example.myfinance.ui.viewmodel.ExpenseViewModel
+import java.util.concurrent.Executor
+
+class MainActivity : FragmentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val db = AppDatabase.getDatabase(applicationContext)
+        val repository = ExpenseRepository(db.expenseDao(), db.categoryDao())
+
+        setContent {
+            val context = LocalContext.current
+            val viewModel: ExpenseViewModel = viewModel(
+                factory = ExpenseViewModel.Factory(repository, context)
+            )
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+
+            var isAuthenticated by remember { mutableStateOf(false) }
+
+            fun authenticate() {
+                val executor: Executor = ContextCompat.getMainExecutor(this@MainActivity)
+                val biometricPrompt = BiometricPrompt(this@MainActivity, executor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            super.onAuthenticationError(errorCode, errString)
+                            Toast.makeText(applicationContext, "Authentication error: $errString", Toast.LENGTH_SHORT).show()
+                        }
+
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            super.onAuthenticationSucceeded(result)
+                            isAuthenticated = true
+                        }
+
+                        override fun onAuthenticationFailed() {
+                            super.onAuthenticationFailed()
+                            Toast.makeText(applicationContext, "Authentication failed", Toast.LENGTH_SHORT).show()
+                        }
+                    })
+
+                val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("App Lock")
+                    .setSubtitle("Authenticate to access MyFinance")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                    .build()
+
+                biometricPrompt.authenticate(promptInfo)
+            }
+
+            MyFinanceTheme(themeMode = themeMode) {
+                if (isAuthenticated) {
+                    val permissionLauncher = rememberLauncherForActivityResult(
+                        ActivityResultContracts.RequestMultiplePermissions()
+                    ) { permissions ->
+                        val readSmsGranted = permissions[Manifest.permission.READ_SMS] ?: false
+                        val receiveSmsGranted = permissions[Manifest.permission.RECEIVE_SMS] ?: false
+
+                        if (!readSmsGranted || !receiveSmsGranted) {
+                            Toast.makeText(context, "SMS permissions are required for auto-categorization", Toast.LENGTH_LONG).show()
+                        }
+                    }
+
+                    LaunchedEffect(Unit) {
+                        val hasReadSms = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+                        val hasReceiveSms = ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+
+                        if (!hasReadSms || !hasReceiveSms) {
+                            permissionLauncher.launch(
+                                arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+                            )
+                        }
+                    }
+
+                    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+                        MainAdaptiveApp(
+                            repository = repository,
+                            viewModel = viewModel,
+                            modifier = Modifier.padding(innerPadding)
+                        )
+                    }
+                } else {
+                    LaunchedEffect(Unit) {
+                        authenticate()
+                    }
+
+                    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(innerPadding),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Button(onClick = { authenticate() }) {
+                                Text("Unlock App")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

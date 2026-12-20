@@ -1,0 +1,31 @@
+package com.example.myfinance.data
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(
+    tableName = "expenses",
+    foreignKeys = [
+        ForeignKey(
+            entity = Category::class,
+            parentColumns = ["id"],
+            childColumns = ["categoryId"],
+            onDelete = ForeignKey.SET_NULL
+        )
+    ],
+    indices = [Index("categoryId")]
+)
+data class Expense(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val amount: Double,
+    val date: Long,
+    val account: String,
+    val merchantName: String? = null,
+    val categoryId: Int? = null,
+    val smsRawContent: String? = null,
+    @ColumnInfo(name = "paymentMode", defaultValue = "'CARD'") val paymentMode: String = "CARD",
+    @ColumnInfo(name = "transactionType", defaultValue = "'EXPENSE'") val transactionType: String = "EXPENSE"
+)
