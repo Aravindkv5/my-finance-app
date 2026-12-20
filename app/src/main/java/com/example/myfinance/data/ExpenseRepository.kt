@@ -33,6 +33,18 @@ class ExpenseRepository(
         return categoryDao.insertCategory(category)
     }
 
+    suspend fun insertExpenses(expenses: List<Expense>) {
+        expenseDao.insertExpenses(expenses)
+    }
+
+    suspend fun existsBySms(smsRawContent: String, date: Long): Boolean {
+        return expenseDao.existsBySms(smsRawContent, date)
+    }
+
+    suspend fun getCategoryByName(name: String): Category? {
+        return categoryDao.getCategoryByName(name)
+    }
+
     suspend fun seedSampleDataIfEmpty() {
         // Seed default categories if none exist
         val defaultCategories = listOf(
@@ -54,84 +66,23 @@ class ExpenseRepository(
         }
     }
 
-    suspend fun seedSampleExpensesIfEmpty() {
-        // If expenses table is empty, insert sample transactions for demonstration
-        val currentTime = System.currentTimeMillis()
-        val dayMs = 24 * 60 * 60 * 1000L
+    /**
+     * Removes only the exact hardcoded sample/demo transactions inserted by older versions
+     * of the app, leaving all real SMS and manually added transactions untouched.
+     */
+    suspend fun removeLegacySampleExpenses(): Int {
+        return expenseDao.deleteByRawContents(LEGACY_SAMPLE_SMS_CONTENTS)
+    }
 
-        val sampleExpenses = listOf(
-            Expense(
-                amount = 50000.00,
-                date = currentTime - (1 * dayMs / 6),
-                account = "HDFC-01",
-                merchantName = "Acme Corp Salary",
-                categoryId = 7,
-                paymentMode = "CARD",
-                transactionType = "INCOME",
-                smsRawContent = "Rs 50000.00 credited to your account HDFC-01 on 01-Jan-25 for Salary."
-            ),
-            Expense(
-                amount = 4.75,
-                date = currentTime - (1 * dayMs / 4),
-                account = "V-1234",
-                merchantName = "Starbucks",
-                categoryId = 1,
-                paymentMode = "UPI",
-                transactionType = "EXPENSE",
-                smsRawContent = "Your V-1234 account was debited \$4.75 at Starbucks on 10/24."
-            ),
-            Expense(
-                amount = 18.50,
-                date = currentTime - (1 * dayMs),
-                account = "V-1234",
-                merchantName = "Uber",
-                categoryId = 2,
-                paymentMode = "CARD",
-                transactionType = "EXPENSE",
-                smsRawContent = "Paid \$18.50 to Uber via V-1234."
-            ),
-            Expense(
-                amount = 89.99,
-                date = currentTime - (2 * dayMs),
-                account = "MC-5678",
-                merchantName = "Amazon",
-                categoryId = 3,
-                paymentMode = "CARD",
-                transactionType = "EXPENSE",
-                smsRawContent = "You spent \$89.99 at Amazon using MC-5678."
-            ),
-            Expense(
-                amount = 120.00,
-                date = currentTime - (3 * dayMs),
-                account = "CHASE-99",
-                merchantName = "Electric Utility",
-                categoryId = 4,
-                paymentMode = "CARD",
-                transactionType = "EXPENSE",
-                smsRawContent = "Bill payment: \$120.00 debited for Electric Utility."
-            ),
-            Expense(
-                amount = 32.40,
-                date = currentTime - (4 * dayMs),
-                account = "V-1234",
-                merchantName = "McDonald's",
-                categoryId = 1,
-                paymentMode = "CASH",
-                transactionType = "EXPENSE",
-                smsRawContent = "Paid \$32.40 at McDonald's using V-1234."
-            ),
-            Expense(
-                amount = 45.00,
-                date = currentTime - (5 * dayMs),
-                account = "V-1234",
-                merchantName = "AMC Theatres",
-                categoryId = 5,
-                paymentMode = "CARD",
-                transactionType = "EXPENSE",
-                smsRawContent = "\$45.00 spent at AMC Theatres."
-            )
+    companion object {
+        val LEGACY_SAMPLE_SMS_CONTENTS = listOf(
+            "Rs 50000.00 credited to your account HDFC-01 on 01-Jan-25 for Salary.",
+            "Your V-1234 account was debited \$4.75 at Starbucks on 10/24.",
+            "Paid \$18.50 to Uber via V-1234.",
+            "You spent \$89.99 at Amazon using MC-5678.",
+            "Bill payment: \$120.00 debited for Electric Utility.",
+            "Paid \$32.40 at McDonald's using V-1234.",
+            "\$45.00 spent at AMC Theatres."
         )
-
-        expenseDao.insertExpenses(sampleExpenses)
     }
 }

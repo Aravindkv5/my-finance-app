@@ -64,6 +64,9 @@ fun MainAdaptiveApp(
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedExpenseId by viewModel.selectedExpenseId.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val isScanningSms by viewModel.isScanningSms.collectAsStateWithLifecycle()
+    val smsScanScannedCount by viewModel.smsScanScannedCount.collectAsStateWithLifecycle()
+    val smsScanTotalCount by viewModel.smsScanTotalCount.collectAsStateWithLifecycle()
 
     var showAddExpenseDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -162,6 +165,10 @@ fun MainAdaptiveApp(
                                 onShareCsvClick = { viewModel.shareCsv(context) },
                                 onSaveCsvClick = { createDocumentLauncher.launch("expenses_export.csv") },
                                 onImportCsvClick = { openDocumentLauncher.launch("*/*") },
+                                onScanSmsClick = { viewModel.scanPastSms(context, showNoNewToast = true) },
+                                isScanningSms = isScanningSms,
+                                smsScanScannedCount = smsScanScannedCount,
+                                smsScanTotalCount = smsScanTotalCount,
                                 onOpenThemeDialog = { showThemeDialog = true }
                             )
                         }
@@ -191,6 +198,10 @@ fun MainAdaptiveApp(
                                 onShareCsvClick = { viewModel.shareCsv(context, filteredExpenses) },
                                 onSaveCsvClick = { createDocumentLauncher.launch("expenses_export.csv") },
                                 onImportCsvClick = { openDocumentLauncher.launch("*/*") },
+                                onScanSmsClick = { viewModel.scanPastSms(context, showNoNewToast = true) },
+                                isScanningSms = isScanningSms,
+                                smsScanScannedCount = smsScanScannedCount,
+                                smsScanTotalCount = smsScanTotalCount,
                                 onOpenThemeDialog = { showThemeDialog = true }
                             )
                         }
@@ -265,6 +276,10 @@ fun AdaptiveTransactionsScreen(
     onShareCsvClick: () -> Unit = {},
     onSaveCsvClick: () -> Unit = {},
     onImportCsvClick: () -> Unit = {},
+    onScanSmsClick: () -> Unit = {},
+    isScanningSms: Boolean = false,
+    smsScanScannedCount: Int = 0,
+    smsScanTotalCount: Int = 0,
     onOpenThemeDialog: () -> Unit = {}
 ) {
     val navigator = rememberListDetailPaneScaffoldNavigator<Int>()
@@ -302,6 +317,10 @@ fun AdaptiveTransactionsScreen(
                     onShareCsvClick = onShareCsvClick,
                     onSaveCsvClick = onSaveCsvClick,
                     onImportCsvClick = onImportCsvClick,
+                    onScanSmsClick = onScanSmsClick,
+                    isScanningSms = isScanningSms,
+                    smsScanScannedCount = smsScanScannedCount,
+                    smsScanTotalCount = smsScanTotalCount,
                     onOpenThemeDialog = onOpenThemeDialog
                 )
             }

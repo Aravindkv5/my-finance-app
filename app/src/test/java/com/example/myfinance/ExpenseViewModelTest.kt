@@ -41,6 +41,18 @@ class ExpenseViewModelTest {
             return MutableStateFlow(expensesFlow.value.filter { it.categoryId == categoryId })
         }
 
+        override suspend fun existsBySms(smsRawContent: String, date: Long): Boolean {
+            return expensesFlow.value.any {
+                it.smsRawContent == smsRawContent && kotlin.math.abs(it.date - date) < 60_000L
+            }
+        }
+
+        override suspend fun deleteByRawContents(rawContents: List<String>): Int {
+            val before = expensesFlow.value.size
+            expensesFlow.value = expensesFlow.value.filterNot { it.smsRawContent in rawContents }
+            return before - expensesFlow.value.size
+        }
+
         override suspend fun insertExpense(expense: Expense): Long {
             val list = expensesFlow.value.toMutableList()
             val newExpense = if (expense.id == 0) expense.copy(id = list.size + 1) else expense
@@ -273,6 +285,44 @@ class ExpenseViewModelTest {
         val filtered = viewModel.filteredExpenses.value
         assertEquals(1, filtered.size)
         assertEquals("Uber", filtered.first().merchantName)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testNoDummyExpensesSeededAndLegacySamplesCleanedUp() = runTest {
+        val fakeExpenseDao = FakeExpenseDao()
+        val fakeCategoryDao = FakeCategoryDao()
+        val repository = ExpenseRepository(fakeExpenseDao, fakeCategoryDao)
+
+        val now = System.currentTimeMillis()
+        val legacyDummy = Expense(
+            id = 1,
+            amount = 4.75,
+            date = now,
+            account = "V-1234",
+            merchantName = "Starbucks",
+            smsRawContent = ExpenseRepository.LEGACY_SAMPLE_SMS_CONTENTS[1]
+        )
+        val realExpense = Expense(
+            id = 2,
+            amount = 150.0,
+            date = now,
+            account = "XX1234",
+            merchantName = "Local Cafe",
+            smsRawContent = "Paid Rs.150 to Local Cafe via UPI."
+        )
+        fakeExpenseDao.expensesFlow.value = listOf(legacyDummy, realExpense)
+
+        val viewModel = ExpenseViewModel(repository)
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.allExpenses.collect {}
+        }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val remaining = viewModel.allExpenses.value
+        assertEquals(1, remaining.size)
+        assertEquals("Local Cafe", remaining.first().merchantName)
 
         collectJob.cancel()
     }

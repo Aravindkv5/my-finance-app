@@ -11,13 +11,13 @@ import com.example.myfinance.data.Expense
 import com.example.myfinance.data.ExpenseRepository
 import com.example.myfinance.ui.theme.ThemeMode
 import com.example.myfinance.util.ExpenseImporter
+import com.example.myfinance.util.SmsInboxScanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -67,12 +67,66 @@ class ExpenseViewModel(
     private val _themeMode = MutableStateFlow(loadThemeMode())
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
+    private val _isScanningSms = MutableStateFlow(false)
+    val isScanningSms: StateFlow<Boolean> = _isScanningSms.asStateFlow()
+
+    private val _smsScanScannedCount = MutableStateFlow(0)
+    val smsScanScannedCount: StateFlow<Int> = _smsScanScannedCount.asStateFlow()
+
+    private val _smsScanTotalCount = MutableStateFlow(0)
+    val smsScanTotalCount: StateFlow<Int> = _smsScanTotalCount.asStateFlow()
+
     init {
         viewModelScope.launch {
             repository.seedSampleDataIfEmpty()
-            val currentExpenses = repository.allExpenses.first()
-            if (currentExpenses.isEmpty()) {
-                repository.seedSampleExpensesIfEmpty()
+            // Remove only legacy hardcoded demo transactions if present from earlier versions
+            repository.removeLegacySampleExpenses()
+        }
+    }
+
+    fun scanPastSms(context: Context, showNoNewToast: Boolean = true) {
+        if (_isScanningSms.value) return
+        viewModelScope.launch {
+            _smsScanScannedCount.value = 0
+            _smsScanTotalCount.value = 0
+            _isScanningSms.value = true
+            try {
+                val appContext = context.applicationContext
+                val importedCount = SmsInboxScanner.scanInbox(
+                    context = appContext,
+                    repository = repository,
+                    onProgress = { scanned, total ->
+                        _smsScanScannedCount.value = scanned
+                        _smsScanTotalCount.value = total
+                    }
+                )
+                when {
+                    importedCount > 0 -> {
+                        Toast.makeText(
+                            appContext,
+                            "Imported $importedCount transaction${if (importedCount == 1) "" else "s"} from SMS",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    importedCount == 0 && showNoNewToast -> {
+                        Toast.makeText(
+                            appContext,
+                            "No new transactions found in SMS inbox",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    importedCount < 0 && showNoNewToast -> {
+                        Toast.makeText(
+                            appContext,
+                            "Grant SMS permission to scan past messages",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            } finally {
+                _isScanningSms.value = false
+                _smsScanScannedCount.value = 0
+                _smsScanTotalCount.value = 0
             }
         }
     }
@@ -324,8 +378,8 @@ class ExpenseViewModel(
                         )
                     }
 
-                    for (exp in newExpenses) {
-                        repository.insertExpense(exp)
+                    if (newExpenses.isNotEmpty()) {
+                        repository.insertExpenses(newExpenses)
                     }
 
                     records.size

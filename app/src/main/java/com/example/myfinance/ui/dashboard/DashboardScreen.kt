@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.example.myfinance.data.Category
 import com.example.myfinance.data.Expense
 import com.example.myfinance.ui.components.ExportIconButton
+import com.example.myfinance.ui.components.SmsScanningBanner
 import com.example.myfinance.ui.theme.MyFinanceTheme
 import com.example.myfinance.ui.transactions.PaymentModeBadge
 import com.example.myfinance.ui.viewmodel.CategoryBreakdown
@@ -89,6 +90,10 @@ fun DashboardScreen(
     onShareCsvClick: () -> Unit = {},
     onSaveCsvClick: () -> Unit = {},
     onImportCsvClick: () -> Unit = {},
+    onScanSmsClick: () -> Unit = {},
+    isScanningSms: Boolean = false,
+    smsScanScannedCount: Int = 0,
+    smsScanTotalCount: Int = 0,
     onOpenThemeDialog: () -> Unit = {},
 ) {
     val currencyFormat = remember { NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN")) }
@@ -135,6 +140,8 @@ fun DashboardScreen(
                         onShareCsv = onShareCsvClick,
                         onSaveCsv = onSaveCsvClick,
                         onImportCsv = onImportCsvClick,
+                        onScanSms = onScanSmsClick,
+                        isScanningSms = isScanningSms,
                         onOpenThemeDialog = onOpenThemeDialog
                     )
 
@@ -148,6 +155,15 @@ fun DashboardScreen(
                     }
                 }
             }
+        }
+
+        // Live SMS Scanning Indicator
+        item {
+            SmsScanningBanner(
+                isScanning = isScanningSms,
+                scannedCount = smsScanScannedCount,
+                totalCount = smsScanTotalCount
+            )
         }
 
         // Timeframe Selector Chips

@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import com.example.myfinance.data.Category
 import com.example.myfinance.data.Expense
 import com.example.myfinance.ui.components.ExportIconButton
+import com.example.myfinance.ui.components.SmsScanningBanner
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -79,6 +80,10 @@ fun TransactionListScreen(
     onShareCsvClick: () -> Unit = {},
     onSaveCsvClick: () -> Unit = {},
     onImportCsvClick: () -> Unit = {},
+    onScanSmsClick: () -> Unit = {},
+    isScanningSms: Boolean = false,
+    smsScanScannedCount: Int = 0,
+    smsScanTotalCount: Int = 0,
     onOpenThemeDialog: () -> Unit = {}
 ) {
     val currencyFormat = remember { NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN")) }
@@ -122,6 +127,8 @@ fun TransactionListScreen(
                     onShareCsv = onShareCsvClick,
                     onSaveCsv = onSaveCsvClick,
                     onImportCsv = onImportCsvClick,
+                    onScanSms = onScanSmsClick,
+                    isScanningSms = isScanningSms,
                     onOpenThemeDialog = onOpenThemeDialog
                 )
 
@@ -135,6 +142,13 @@ fun TransactionListScreen(
                 }
             }
         }
+
+        // Live SMS Scanning Indicator
+        SmsScanningBanner(
+            isScanning = isScanningSms,
+            scannedCount = smsScanScannedCount,
+            totalCount = smsScanTotalCount
+        )
 
         // Search Bar
         OutlinedTextField(

@@ -89,6 +89,9 @@ class MainActivity : FragmentActivity() {
                         val readSmsGranted = permissions[Manifest.permission.READ_SMS] ?: false
                         val receiveSmsGranted = permissions[Manifest.permission.RECEIVE_SMS] ?: false
 
+                        if (readSmsGranted) {
+                            viewModel.scanPastSms(context, showNoNewToast = false)
+                        }
                         if (!readSmsGranted || !receiveSmsGranted) {
                             Toast.makeText(context, "SMS permissions are required for auto-categorization", Toast.LENGTH_LONG).show()
                         }
@@ -98,6 +101,9 @@ class MainActivity : FragmentActivity() {
                         val hasReadSms = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
                         val hasReceiveSms = ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
 
+                        if (hasReadSms) {
+                            viewModel.scanPastSms(context, showNoNewToast = false)
+                        }
                         if (!hasReadSms || !hasReceiveSms) {
                             permissionLauncher.launch(
                                 arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)

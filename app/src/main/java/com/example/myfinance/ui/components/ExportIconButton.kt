@@ -7,8 +7,11 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -25,9 +28,11 @@ import androidx.compose.ui.unit.dp
 fun ExportIconButton(
     onShareCsv: () -> Unit,
     onSaveCsv: () -> Unit,
+    modifier: Modifier = Modifier,
     onImportCsv: (() -> Unit)? = null,
-    onOpenThemeDialog: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    onScanSms: (() -> Unit)? = null,
+    isScanningSms: Boolean = false,
+    onOpenThemeDialog: (() -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -84,6 +89,29 @@ fun ExportIconButton(
                     onClick = {
                         expanded = false
                         onImportCsv()
+                    }
+                )
+            }
+            if (onScanSms != null) {
+                DropdownMenuItem(
+                    text = { Text(if (isScanningSms) "Scanning SMS..." else "Scan Past SMS") },
+                    leadingIcon = {
+                        if (isScanningSms) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Sms,
+                                contentDescription = null
+                            )
+                        }
+                    },
+                    enabled = !isScanningSms,
+                    onClick = {
+                        expanded = false
+                        onScanSms()
                     }
                 )
             }

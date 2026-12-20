@@ -19,6 +19,12 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE categoryId = :categoryId ORDER BY date DESC")
     fun getExpensesByCategory(categoryId: Int): Flow<List<Expense>>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM expenses WHERE smsRawContent = :smsRawContent AND ABS(date - :date) < 60000)")
+    suspend fun existsBySms(smsRawContent: String, date: Long): Boolean
+
+    @Query("DELETE FROM expenses WHERE smsRawContent IN (:rawContents)")
+    suspend fun deleteByRawContents(rawContents: List<String>): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertExpense(expense: Expense): Long
 
