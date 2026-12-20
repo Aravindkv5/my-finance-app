@@ -451,6 +451,10 @@ fun DashboardScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
+                        AnimatedDonutChart(
+                            breakdowns = state.categoryBreakdowns,
+                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 16.dp)
+                        )
                         state.categoryBreakdowns.forEach { breakdown ->
                             CategoryBreakdownRow(
                                 breakdown = breakdown,
@@ -647,7 +651,7 @@ fun CategoryBreakdownRow(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "(${breakdown.transactionCount})",
+                    text = "${(breakdown.percentage * 100).toInt()}%",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -669,25 +673,52 @@ fun CategoryBreakdownRow(
             }
         }
 
-        var progress by remember { mutableStateOf(0f) }
-        val animatedProgress by animateFloatAsState(
-            targetValue = progress,
-            animationSpec = tween(durationMillis = 1000),
-            label = "ProgressAnimation"
-        )
-        LaunchedEffect(breakdown.percentage) {
-            progress = breakdown.percentage
-        }
+    }
+}
 
-        LinearProgressIndicator(
-            progress = { animatedProgress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp)),
-            color = categoryColor,
-            trackColor = categoryColor.copy(alpha = 0.2f)
+@Composable
+fun AnimatedDonutChart(
+    breakdowns: List<CategoryBreakdown>,
+    modifier: Modifier = Modifier,
+    strokeWidthDp: androidx.compose.ui.unit.Dp = 32.dp
+) {
+    val sweepAngle = remember { androidx.compose.animation.core.Animatable(0f) }
+
+    LaunchedEffect(breakdowns) {
+        sweepAngle.animateTo(
+            targetValue = 360f,
+            animationSpec = tween(durationMillis = 1500, easing = androidx.compose.animation.core.FastOutSlowInEasing)
         )
+    }
+
+    val density = androidx.compose.ui.platform.LocalDensity.current
+
+    androidx.compose.foundation.Canvas(modifier = modifier.size(200.dp)) {
+        val strokeWidth = with(density) { strokeWidthDp.toPx() }
+        val inset = strokeWidth / 2f
+        val arcSize = size.width - strokeWidth
+        var startAngle = -90f
+        val totalPercentage = breakdowns.sumOf { it.percentage.toDouble() }.toFloat()
+        // Handle case where totalPercentage is 0 or less, to avoid division by zero
+        val scale = if (totalPercentage > 0) sweepAngle.value / totalPercentage else 0f
+
+        breakdowns.forEach { breakdown ->
+            val angle = breakdown.percentage * scale
+            val color = breakdown.category.color?.let { Color(it) } ?: Color.Gray
+
+            if (angle > 0f) {
+                drawArc(
+                    color = color,
+                    startAngle = startAngle,
+                    sweepAngle = angle,
+                    useCenter = false,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeWidth, cap = androidx.compose.ui.graphics.StrokeCap.Butt),
+                    size = androidx.compose.ui.geometry.Size(arcSize, arcSize),
+                    topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+                )
+                startAngle += angle
+            }
+        }
     }
 }
 
