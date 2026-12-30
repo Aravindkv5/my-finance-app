@@ -1,6 +1,8 @@
 package com.example.myfinance.data
 
+import com.example.myfinance.util.SmsTransactionParser
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 class ExpenseRepository(
     private val expenseDao: ExpenseDao,
@@ -72,6 +74,160 @@ class ExpenseRepository(
      */
     suspend fun removeLegacySampleExpenses(): Int {
         return expenseDao.deleteByRawContents(LEGACY_SAMPLE_SMS_CONTENTS)
+    }
+
+    /**
+     * Removes any previously imported SMS transactions mentioning loans,
+     * leaving manually added transactions untouched.
+     */
+    suspend fun removeLoanSmsExpenses(): Int {
+        val loanExpenses = expenseDao.getAllExpenses().first().filter { expense ->
+            val raw = expense.smsRawContent
+            !raw.isNullOrBlank() &&
+                !raw.startsWith("Manually added:") &&
+                (SmsTransactionParser.isLoanMessage(raw) || SmsTransactionParser.isLoanMessage(expense.merchantName))
+        }
+        for (expense in loanExpenses) {
+            expenseDao.deleteExpense(expense)
+        }
+        return loanExpenses.size
+    }
+
+    /**
+     * Re-parses existing SMS-sourced transactions with the latest parser so rows
+     * imported by older app versions are corrected automatically without wiping user data:
+     *  - Deletes non-transactional rows (ads, loans, OTPs, failed, limits, bill dues,
+     *    pre-debit reminders, EMI intimations, credit-card bill repayments).
+     *  - Updates amount, transactionType, account, merchantName, paymentMode, and smsSender.
+     *  - Refreshes categoryId when the transaction type or merchant changed (or was uncategorized).
+     */
+    suspend fun reparseExistingSmsTransactions(): Int {
+        val existing = expenseDao.getAllExpenses().first()
+        val categoryCache = mutableMapOf<String, Int>()
+        var updatedCount = 0
+
+        for (expense in existing) {
+            val raw = expense.smsRawContent ?: continue
+            if (raw.isBlank() || raw.startsWith("Manually added:")) continue
+
+            val senderHint = expense.smsSender ?: expense.account
+            val reparsed = SmsTransactionParser.parse(raw, senderHint, expense.date)
+            if (reparsed == null) {
+                expenseDao.deleteExpense(expense)
+                updatedCount++
+                continue
+            }
+
+            val shouldRefreshCategory =
+                expense.categoryId == null ||
+                    expense.transactionType != reparsed.transactionType ||
+                    !expense.merchantName.equals(reparsed.merchantName, ignoreCase = true)
+
+            val refreshedCategoryId = if (shouldRefreshCategory) {
+                val categoryName = SmsTransactionParser.autoCategorizeName(
+                    merchant = reparsed.merchantName ?: "",
+                    smsContent = raw,
+                    transactionType = reparsed.transactionType
+                )
+                if (categoryName != null) {
+                    val key = categoryName.lowercase()
+                    categoryCache[key] ?: run {
+                        val existingCat = categoryDao.getCategoryByName(categoryName)
+                        val id = existingCat?.id ?: categoryDao.insertCategory(
+                            Category(
+                                name = categoryName,
+                                color = SmsTransactionParser.defaultCategoryColor(categoryName)
+                            )
+                        ).toInt()
+                        categoryCache[key] = id
+                        id
+                    }
+                } else if (expense.transactionType != reparsed.transactionType) {
+                    null
+                } else {
+                    expense.categoryId
+                }
+            } else {
+                expense.categoryId
+            }
+
+            val updated = expense.copy(
+                amount = reparsed.amount,
+                transactionType = reparsed.transactionType,
+                account = reparsed.account,
+                merchantName = reparsed.merchantName,
+                paymentMode = reparsed.paymentMode,
+                categoryId = refreshedCategoryId,
+                smsSender = expense.smsSender ?: reparsed.smsSender
+            )
+
+            if (updated != expense) {
+                expenseDao.updateExpense(updated)
+                updatedCount++
+            }
+        }
+
+        return updatedCount
+    }
+
+    /**
+     * Removes duplicate SMS-imported transactions while keeping the richest record
+     * (real merchant name & masked account preferred over generic fallbacks).
+     *
+     * Two SMS entries are considered duplicates if ANY of these hold:
+     *  - They share the same amount, transactionType, and bank/UPI reference number.
+     *  - They have identical normalized SMS content within 10 minutes.
+     *  - They have the exact same amount (to the paisa) and transactionType within 10 minutes
+     *    (e.g., bank SMS + card-app SMS like Federal Bank + OneCard for the same swipe).
+     */
+    suspend fun removeDuplicateSmsExpenses(): Int {
+        val smsExpenses = expenseDao.getAllExpenses().first()
+            .filter { exp ->
+                val raw = exp.smsRawContent
+                !raw.isNullOrBlank() && !raw.startsWith("Manually added:")
+            }
+            // Prefer keeping the richest record first, then earliest id
+            .sortedWith(
+                compareByDescending<Expense> { !SmsTransactionParser.isGenericMerchant(it.merchantName) }
+                    .thenByDescending { it.account.any { ch -> ch.isDigit() } }
+                    .thenBy { it.id }
+            )
+
+        val seenRefKeys = mutableSetOf<String>()
+        val keptByNormalizedText = mutableMapOf<String, MutableList<Long>>()
+        val keptByAmountType = mutableMapOf<String, MutableList<Long>>()
+        val duplicates = mutableListOf<Expense>()
+
+        for (expense in smsExpenses) {
+            val raw = expense.smsRawContent ?: continue
+            val normalizedText = raw.trim().replace(Regex("""\s+"""), " ").lowercase()
+            val refNumber = SmsTransactionParser.extractReferenceNumber(raw)
+            val amountTypeKey = "${expense.transactionType}|${"%.2f".format(expense.amount)}"
+
+            val isRefDuplicate = if (refNumber != null) {
+                !seenRefKeys.add("$amountTypeKey|$refNumber")
+            } else {
+                false
+            }
+
+            val textTimestamps = keptByNormalizedText.getOrPut(normalizedText) { mutableListOf() }
+            val isTextDuplicate = textTimestamps.any { kotlin.math.abs(it - expense.date) < 600_000L }
+
+            val amountTimestamps = keptByAmountType.getOrPut(amountTypeKey) { mutableListOf() }
+            val isAmountWindowDuplicate = amountTimestamps.any { kotlin.math.abs(it - expense.date) < 600_000L }
+
+            if (isRefDuplicate || isTextDuplicate || isAmountWindowDuplicate) {
+                duplicates.add(expense)
+            } else {
+                textTimestamps.add(expense.date)
+                amountTimestamps.add(expense.date)
+            }
+        }
+
+        for (dup in duplicates) {
+            expenseDao.deleteExpense(dup)
+        }
+        return duplicates.size
     }
 
     companion object {

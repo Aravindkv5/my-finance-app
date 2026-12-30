@@ -27,5 +27,7 @@ data class Expense(
     val categoryId: Int? = null,
     val smsRawContent: String? = null,
     @ColumnInfo(name = "paymentMode", defaultValue = "'CARD'") val paymentMode: String = "CARD",
-    @ColumnInfo(name = "transactionType", defaultValue = "'EXPENSE'") val transactionType: String = "EXPENSE"
+    @ColumnInfo(name = "transactionType", defaultValue = "'EXPENSE'") val transactionType: String = "EXPENSE",
+    @ColumnInfo(name = "smsSender") val smsSender: String? = null,
+    @ColumnInfo(name = "tag") val tag: String? = null
 )

@@ -19,11 +19,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -32,11 +36,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +59,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.myfinance.data.Category
 import com.example.myfinance.data.Expense
@@ -69,6 +76,8 @@ fun TransactionDetailPane(
     onCategoryChanged: (Expense, Int?) -> Unit,
     onDeleteExpense: (Expense) -> Unit,
     modifier: Modifier = Modifier,
+    availableTags: List<String> = emptyList(),
+    onTagChanged: (Expense, String?) -> Unit = { _, _ -> },
     onBack: (() -> Unit)? = null
 ) {
     if (expense == null) {
@@ -91,6 +100,7 @@ fun TransactionDetailPane(
     val dateFormat = remember { SimpleDateFormat("MMMM dd, yyyy • h:mm:ss a", Locale.US) }
 
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showTagDialog by remember { mutableStateOf(false) }
     var categoryDropdownExpanded by remember { mutableStateOf(false) }
 
     val currentCategory = categories.find { it.id == expense.categoryId }
@@ -147,7 +157,9 @@ fun TransactionDetailPane(
             )
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Surface(
@@ -170,7 +182,8 @@ fun TransactionDetailPane(
                 Text(
                     text = expense.merchantName ?: "Unknown Merchant",
                     style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -179,7 +192,8 @@ fun TransactionDetailPane(
                     text = if (isIncome) "+ ${currencyFormat.format(expense.amount)}" else "- ${currencyFormat.format(expense.amount)}",
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.ExtraBold,
-                    color = if (isIncome) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error
+                    color = if (isIncome) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -209,7 +223,8 @@ fun TransactionDetailPane(
                 Text(
                     text = dateFormat.format(Date(expense.date)),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
                 )
             }
         }
@@ -294,6 +309,61 @@ fun TransactionDetailPane(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Tag Card
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Label,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Tag",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                TextButton(onClick = { showTagDialog = true }) {
+                    val currentTag = expense.tag?.takeIf { it.isNotBlank() }
+                    if (currentTag != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer
+                        ) {
+                            Text(
+                                text = currentTag,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Add Tag", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -443,4 +513,82 @@ fun TransactionDetailPane(
             }
         )
     }
+
+    if (showTagDialog) {
+        TagEditDialog(
+            currentTag = expense.tag,
+            availableTags = availableTags,
+            onDismiss = { showTagDialog = false },
+            onSave = { newTag ->
+                showTagDialog = false
+                onTagChanged(expense, newTag)
+            }
+        )
+    }
+}
+
+@Composable
+private fun TagEditDialog(
+    currentTag: String?,
+    availableTags: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (String?) -> Unit
+) {
+    var tagText by remember(currentTag) { mutableStateOf(currentTag.orEmpty()) }
+    val suggestions = remember(availableTags) {
+        val defaults = listOf("Personal", "Work", "Travel", "Family", "Split", "Reimbursable")
+        (availableTags + defaults).distinctBy { it.lowercase() }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Transaction Tag", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = tagText,
+                    onValueChange = { tagText = it },
+                    label = { Text("Tag name (e.g. Work, Trip, Split)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    text = "Quick Select",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(suggestions) { suggestion ->
+                        FilterChip(
+                            selected = tagText.trim().equals(suggestion, ignoreCase = true),
+                            onClick = { tagText = suggestion },
+                            label = { Text(suggestion) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(tagText.trim().takeIf { it.isNotBlank() }) }) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            Row {
+                if (!currentTag.isNullOrBlank()) {
+                    TextButton(onClick = { onSave(null) }) {
+                        Text("Remove", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+            }
+        }
+    )
 }

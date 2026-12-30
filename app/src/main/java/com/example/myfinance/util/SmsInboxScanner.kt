@@ -80,9 +80,16 @@ object SmsInboxScanner {
                     val parsed = SmsTransactionParser.parse(body, sender, timestamp) ?: continue
                     val rawContent = parsed.smsRawContent ?: continue
 
-                    // In-memory dedup within the same scan batch (bucketed per minute)
-                    val dedupKey = "${timestamp / 60_000L}|$rawContent"
+                    // In-memory dedup within the same scan batch (by text+window, UPI/bank ref, and amount+type+window)
+                    val normalizedText = rawContent.trim().replace(Regex("""\s+"""), " ").lowercase()
+                    val dedupKey = "${timestamp / 600_000L}|$normalizedText"
+                    val amountTypeKey = "AMT|${timestamp / 600_000L}|${parsed.transactionType}|${"%.2f".format(parsed.amount)}"
+                    val refNumber = SmsTransactionParser.extractReferenceNumber(rawContent)
+                    val refKey = refNumber?.let { "REF|${parsed.transactionType}|${"%.2f".format(parsed.amount)}|$it" }
+
                     if (!seenKeys.add(dedupKey)) continue
+                    if (!seenKeys.add(amountTypeKey)) continue
+                    if (refKey != null && !seenKeys.add(refKey)) continue
 
                     // Database dedup against previously imported/received transactions
                     if (repository.existsBySms(rawContent, timestamp)) continue

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.example.myfinance.data.Category
 import com.example.myfinance.data.Expense
 import com.example.myfinance.ui.components.ExportIconButton
+import com.example.myfinance.ui.components.MonthYearPickerDialog
 import com.example.myfinance.ui.components.SmsScanningBanner
 import com.example.myfinance.ui.theme.MyFinanceTheme
 import com.example.myfinance.ui.transactions.PaymentModeBadge
@@ -94,9 +96,31 @@ fun DashboardScreen(
     isScanningSms: Boolean = false,
     smsScanScannedCount: Int = 0,
     smsScanTotalCount: Int = 0,
+    selectedCustomMonthYear: Pair<Int, Int> = rememberCurrentYearMonth(),
+    onCustomMonthSelected: (year: Int, month: Int) -> Unit = { _, _ -> },
     onOpenThemeDialog: () -> Unit = {},
 ) {
     val currencyFormat = remember { NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN")) }
+    var showMonthYearPicker by remember { mutableStateOf(false) }
+
+    val customMonthLabel = remember(selectedCustomMonthYear) {
+        val monthFormat = SimpleDateFormat("MMM yyyy", Locale.US)
+        val cal = java.util.Calendar.getInstance().apply {
+            clear()
+            set(java.util.Calendar.YEAR, selectedCustomMonthYear.first)
+            set(java.util.Calendar.MONTH, selectedCustomMonthYear.second)
+            set(java.util.Calendar.DAY_OF_MONTH, 1)
+        }
+        monthFormat.format(cal.time)
+    }
+
+    val heroSubtitle = when (selectedTimeframe) {
+        Timeframe.THIS_MONTH -> "THIS MONTH"
+        Timeframe.LAST_3_MONTHS -> "3 MONTHS"
+        Timeframe.CUSTOM_MONTH -> customMonthLabel.uppercase(Locale.US)
+        Timeframe.THIS_WEEK -> "THIS WEEK"
+        Timeframe.ALL -> "ALL TIME"
+    }
 
     val animatedTotalExpenses by animateFloatAsState(
         targetValue = state.totalExpenses.toFloat(),
@@ -168,21 +192,29 @@ fun DashboardScreen(
 
         // Timeframe Selector Chips
         item {
-            Row(
+            LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Timeframe.entries.forEach { timeframe ->
+                items(Timeframe.entries) { timeframe ->
                     val label = when (timeframe) {
-                        Timeframe.ALL -> "All Time"
                         Timeframe.THIS_MONTH -> "This Month"
+                        Timeframe.LAST_3_MONTHS -> "3 Months"
+                        Timeframe.CUSTOM_MONTH -> if (selectedTimeframe == Timeframe.CUSTOM_MONTH) customMonthLabel else "Pick Month"
                         Timeframe.THIS_WEEK -> "This Week"
+                        Timeframe.ALL -> "All Time"
                     }
                     FilterChip(
                         selected = selectedTimeframe == timeframe,
-                        onClick = { onTimeframeSelected(timeframe) },
+                        onClick = {
+                            if (timeframe == Timeframe.CUSTOM_MONTH) {
+                                showMonthYearPicker = true
+                            } else {
+                                onTimeframeSelected(timeframe)
+                            }
+                        },
                         label = { Text(label) },
-                        leadingIcon = if (selectedTimeframe == timeframe) {
+                        leadingIcon = if (selectedTimeframe == timeframe || timeframe == Timeframe.CUSTOM_MONTH) {
                             { Icon(Icons.Rounded.DateRange, contentDescription = null, modifier = Modifier.size(16.dp)) }
                         } else null
                     )
@@ -210,7 +242,7 @@ fun DashboardScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "TOTAL EXPENSES",
+                            text = "TOTAL EXPENSES • $heroSubtitle",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f),
@@ -231,6 +263,22 @@ fun DashboardScreen(
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
+
+                    if (state.totalRefunds > 0.0) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = "Refunds deducted: -${currencyFormat.format(state.totalRefunds)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(16.dp))
 
@@ -543,6 +591,26 @@ fun DashboardScreen(
                 )
             }
         }
+    }
+
+    if (showMonthYearPicker) {
+        MonthYearPickerDialog(
+            initialYear = selectedCustomMonthYear.first,
+            initialMonth = selectedCustomMonthYear.second,
+            onDismiss = { showMonthYearPicker = false },
+            onConfirm = { year, month ->
+                showMonthYearPicker = false
+                onCustomMonthSelected(year, month)
+            }
+        )
+    }
+}
+
+@Composable
+private fun rememberCurrentYearMonth(): Pair<Int, Int> {
+    return remember {
+        val cal = java.util.Calendar.getInstance()
+        cal.get(java.util.Calendar.YEAR) to cal.get(java.util.Calendar.MONTH)
     }
 }
 

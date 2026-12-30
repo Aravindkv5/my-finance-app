@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Add
@@ -75,7 +76,10 @@ fun TransactionListScreen(
     onAddExpenseClick: () -> Unit,
     modifier: Modifier = Modifier,
     selectedPaymentMode: String? = null,
+    selectedTag: String? = null,
+    availableTags: List<String> = emptyList(),
     onPaymentModeSelected: (String?) -> Unit = {},
+    onTagSelected: (String?) -> Unit = {},
     onClearAllFilters: () -> Unit = {},
     onShareCsvClick: () -> Unit = {},
     onSaveCsvClick: () -> Unit = {},
@@ -90,7 +94,10 @@ fun TransactionListScreen(
     val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy • h:mm a", Locale.US) }
     val categoryMap = remember(categories) { categories.associateBy { it.id } }
 
-    val hasActiveFilters = selectedCategoryId != null || selectedPaymentMode != null || searchQuery.isNotEmpty()
+    val hasActiveFilters = selectedCategoryId != null ||
+        selectedPaymentMode != null ||
+        !selectedTag.isNullOrBlank() ||
+        searchQuery.isNotEmpty()
 
     Column(
         modifier = modifier
@@ -155,7 +162,7 @@ fun TransactionListScreen(
             value = searchQuery,
             onValueChange = onSearchQueryChanged,
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Search by merchant, account, or SMS...") },
+            placeholder = { Text("Search merchant, account, tag, or SMS...") },
             leadingIcon = {
                 Icon(imageVector = Icons.Rounded.Search, contentDescription = null)
             },
@@ -279,6 +286,49 @@ fun TransactionListScreen(
                             )
                         }
                     )
+                }
+            }
+
+            // Tag Filter Chips Row (shown when user has added tags or has an active tag filter)
+            if (availableTags.isNotEmpty() || !selectedTag.isNullOrBlank()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    item {
+                        Text(
+                            text = "Tag:",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(end = 4.dp)
+                        )
+                    }
+
+                    item {
+                        FilterChip(
+                            selected = selectedTag.isNullOrBlank(),
+                            onClick = { onTagSelected(null) },
+                            label = { Text("All Tags") }
+                        )
+                    }
+
+                    items(availableTags) { tag ->
+                        val isSelected = selectedTag?.equals(tag, ignoreCase = true) == true
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onTagSelected(if (isSelected) null else tag) },
+                            label = { Text(tag) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Label,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -417,6 +467,32 @@ fun TransactionRowCard(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
+                        }
+
+                        if (!expense.tag.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Label,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = expense.tag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
 
                         if (isIncome) {

@@ -43,7 +43,7 @@ class ExpenseViewModelTest {
 
         override suspend fun existsBySms(smsRawContent: String, date: Long): Boolean {
             return expensesFlow.value.any {
-                it.smsRawContent == smsRawContent && kotlin.math.abs(it.date - date) < 60_000L
+                it.smsRawContent?.trim() == smsRawContent.trim() && kotlin.math.abs(it.date - date) < 600_000L
             }
         }
 
@@ -323,6 +323,293 @@ class ExpenseViewModelTest {
         val remaining = viewModel.allExpenses.value
         assertEquals(1, remaining.size)
         assertEquals("Local Cafe", remaining.first().merchantName)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testDefaultThisMonthLast3MonthsAndCustomMonthFilter() = runTest {
+        val fakeExpenseDao = FakeExpenseDao()
+        val fakeCategoryDao = FakeCategoryDao()
+        val repository = ExpenseRepository(fakeExpenseDao, fakeCategoryDao)
+
+        fun dateOf(monthsAgo: Int): Long = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.DAY_OF_MONTH, 15)
+            set(java.util.Calendar.HOUR_OF_DAY, 12)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+            add(java.util.Calendar.MONTH, -monthsAgo)
+        }.timeInMillis
+
+        val thisMonthExp = Expense(1, 100.0, dateOf(0), "HDFC", "This Month")
+        val twoMonthsAgoExp = Expense(2, 200.0, dateOf(2), "HDFC", "Two Months Ago")
+        val fourMonthsAgoExp = Expense(3, 300.0, dateOf(4), "HDFC", "Four Months Ago")
+        fakeExpenseDao.expensesFlow.value = listOf(thisMonthExp, twoMonthsAgoExp, fourMonthsAgoExp)
+
+        val viewModel = ExpenseViewModel(repository)
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.filteredExpenses.collect {}
+        }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Default is THIS_MONTH
+        assertEquals(com.example.myfinance.ui.viewmodel.Timeframe.THIS_MONTH, viewModel.selectedTimeframe.value)
+        assertEquals(listOf("This Month"), viewModel.filteredExpenses.value.map { it.merchantName })
+
+        // LAST_3_MONTHS includes current month + previous 2 months
+        viewModel.selectTimeframe(com.example.myfinance.ui.viewmodel.Timeframe.LAST_3_MONTHS)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("This Month", "Two Months Ago"), viewModel.filteredExpenses.value.map { it.merchantName })
+
+        // CUSTOM_MONTH filters strictly to the chosen month & year
+        val targetCal = java.util.Calendar.getInstance().apply {
+            timeInMillis = dateOf(4)
+        }
+        viewModel.selectCustomMonth(
+            targetCal.get(java.util.Calendar.YEAR),
+            targetCal.get(java.util.Calendar.MONTH)
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("Four Months Ago"), viewModel.filteredExpenses.value.map { it.merchantName })
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testRemoveDuplicateSmsExpensesByTextAndReference() = runTest {
+        val fakeExpenseDao = FakeExpenseDao()
+        val fakeCategoryDao = FakeCategoryDao()
+        val repository = ExpenseRepository(fakeExpenseDao, fakeCategoryDao)
+
+        val now = System.currentTimeMillis()
+        val original = Expense(
+            id = 1,
+            amount = 521.0,
+            date = now,
+            account = "XX717",
+            merchantName = "Zomato",
+            smsRawContent = "ICICI Bank Acct XX717 debited for Rs 521.00 on 20-Dec-26; Zomato credited. UPI:635412345678."
+        )
+        // Duplicate with same text & slightly different timestamp (within 10 min)
+        val textDup = original.copy(id = 2, date = now + 120_000L)
+        // Duplicate with slightly different wording but same UPI ref number
+        val refDup = Expense(
+            id = 3,
+            amount = 521.0,
+            date = now + 300_000L,
+            account = "XX717",
+            merchantName = "Zomato",
+            smsRawContent = "Sent Rs 521.00 to Zomato via UPI:635412345678."
+        )
+        // Different transaction
+        val distinct = Expense(
+            id = 4,
+            amount = 150.0,
+            date = now,
+            account = "XX717",
+            merchantName = "Cafe",
+            smsRawContent = "Paid Rs 150.00 to Cafe. UPI:999999999999."
+        )
+
+        fakeExpenseDao.expensesFlow.value = listOf(original, textDup, refDup, distinct)
+
+        val removed = repository.removeDuplicateSmsExpenses()
+        assertEquals(2, removed)
+        assertEquals(listOf(1, 4), fakeExpenseDao.expensesFlow.value.map { it.id })
+    }
+
+    @Test
+    fun testDedupDualBankCardSmsKeepsRicherRecordAndReparseFixesOldIncome() = runTest {
+        val fakeExpenseDao = FakeExpenseDao()
+        val fakeCategoryDao = FakeCategoryDao()
+        val repository = ExpenseRepository(fakeExpenseDao, fakeCategoryDao)
+
+        val now = System.currentTimeMillis()
+        // Simulate FedBank + OneCard sending two different SMS for the exact same Rs 2764.18 swipe
+        val richCardSms = Expense(
+            id = 10,
+            amount = 2764.18,
+            date = now,
+            account = "XXXX2865",
+            merchantName = "6011 Dmart Thiruvallur",
+            paymentMode = "CARD",
+            transactionType = "EXPENSE",
+            smsRawContent = "Rs 2764.18 spent on card XXXX2865 at 6011 Dmart Thiruvallur."
+        )
+        val poorDuplicateSms = Expense(
+            id = 11,
+            amount = 2764.18,
+            date = now + 60_000L,
+            account = "VA-FEDONE-S",
+            merchantName = "Unknown Merchant",
+            paymentMode = "CARD",
+            transactionType = "EXPENSE",
+            smsRawContent = "Transaction alert: Rs.2764.18 debited on your Federal card."
+        )
+        // Simulate old parser saving an ICICI debit SMS as INCOME
+        val oldMisclassified = Expense(
+            id = 12,
+            amount = 210.0,
+            date = now - 3_600_000L,
+            account = "AX-ICICIT-S",
+            merchantName = "Income Source",
+            paymentMode = "UPI",
+            transactionType = "INCOME",
+            smsRawContent = "ICICI Bank Acct XX717 debited for Rs 210.00 on 20-Dec-26; TEA SHOP credited. UPI:635412345678."
+        )
+
+        fakeExpenseDao.expensesFlow.value = listOf(poorDuplicateSms, richCardSms, oldMisclassified)
+
+        val reparsed = repository.reparseExistingSmsTransactions()
+        val removed = repository.removeDuplicateSmsExpenses()
+
+        assertEquals(3, reparsed)
+        assertEquals(1, removed)
+
+        val remaining = fakeExpenseDao.expensesFlow.value
+        assertEquals(2, remaining.size)
+
+        val dmart = remaining.find { it.amount == 2764.18 }
+        assertEquals("Dmart Thiruvallur", dmart?.merchantName)
+        assertEquals("XXXX2865", dmart?.account)
+
+        val icici = remaining.find { it.amount == 210.0 }
+        assertEquals("EXPENSE", icici?.transactionType)
+        assertEquals("Tea Shop", icici?.merchantName)
+        assertEquals("XX717", icici?.account)
+    }
+
+    @Test
+    fun testTaggingFilteringAndPaymentModeExcludesIncome() = runTest {
+        val fakeExpenseDao = FakeExpenseDao()
+        val fakeCategoryDao = FakeCategoryDao()
+        val repository = ExpenseRepository(fakeExpenseDao, fakeCategoryDao)
+
+        val now = System.currentTimeMillis()
+        val workExpense = Expense(1, 500.0, now, "XX1234", "Uber", paymentMode = "CARD", transactionType = "EXPENSE", tag = "Work")
+        val tripExpense = Expense(2, 1200.0, now, "XX1234", "IndiGo", paymentMode = "CARD", transactionType = "EXPENSE", tag = "Travel")
+        val salaryIncome = Expense(3, 50000.0, now, "XX1234", "Salary", paymentMode = "CARD", transactionType = "INCOME")
+        fakeExpenseDao.expensesFlow.value = listOf(workExpense, tripExpense, salaryIncome)
+
+        val viewModel = ExpenseViewModel(repository)
+        val job1 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.filteredExpenses.collect {} }
+        val job2 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.allTags.collect {} }
+        val job3 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.dashboardUiState.collect {} }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Payment Mode Breakdown for CARD must equal only EXPENSE rows (1700), NOT include 50000 INCOME
+        val cardBreakdown = viewModel.dashboardUiState.value.paymentModeBreakdowns.find { it.mode == "CARD" }
+        assertEquals(1700.0, cardBreakdown?.totalAmount ?: 0.0, 0.01)
+        assertEquals(2, cardBreakdown?.transactionCount)
+
+        // Available tags list
+        assertEquals(listOf("Travel", "Work"), viewModel.allTags.value)
+
+        // Filter by tag (case-insensitive)
+        viewModel.selectTagFilter("work")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("Uber"), viewModel.filteredExpenses.value.map { it.merchantName })
+
+        // Clear filters resets tag filter
+        viewModel.clearAllFilters()
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(3, viewModel.filteredExpenses.value.size)
+
+        // Search matches tag
+        viewModel.updateSearchQuery("Travel")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("IndiGo"), viewModel.filteredExpenses.value.map { it.merchantName })
+
+        // Update tag on existing expense
+        viewModel.updateSearchQuery("")
+        viewModel.updateExpenseTag(workExpense, "Reimbursable")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("Reimbursable", "Travel"), viewModel.allTags.value)
+
+        job1.cancel()
+        job2.cancel()
+        job3.cancel()
+    }
+
+    @Test
+    fun testRefundDeductsCancelledOrderFromExpensesCategoriesAndPaymentMode() = runTest {
+        val fakeExpenseDao = FakeExpenseDao()
+        val fakeCategoryDao = FakeCategoryDao()
+        val repository = ExpenseRepository(fakeExpenseDao, fakeCategoryDao)
+
+        val shopping = Category(3, "Shopping", 0xFFAB47BC.toInt())
+        val refundCat = Category(9, "Refund", 0xFF66BB6A.toInt())
+        fakeCategoryDao.categoriesFlow.value = listOf(shopping, refundCat)
+
+        val now = System.currentTimeMillis()
+        val cancelledFlipkart = Expense(
+            id = 1,
+            amount = 46110.0,
+            date = now,
+            account = "7597",
+            merchantName = "Flipkart Payments",
+            categoryId = 3,
+            paymentMode = "CARD",
+            transactionType = "EXPENSE",
+            smsRawContent = "Spent Rs.46110 On HDFC Bank Card 7597 At FLIPKART PAYMENTS."
+        )
+        val flipkartRefund = Expense(
+            id = 2,
+            amount = 46110.0,
+            date = now + 86_400_000L,
+            account = "7597",
+            merchantName = "Refund",
+            categoryId = 9,
+            paymentMode = "CARD",
+            transactionType = "INCOME",
+            smsRawContent = "Refund of Rs.46110.00 credited to your card 7597 for cancelled order."
+        )
+        val realOrder = Expense(
+            id = 3,
+            amount = 1304.0,
+            date = now,
+            account = "XXXX2865",
+            merchantName = "Amazon",
+            categoryId = 3,
+            paymentMode = "CARD",
+            transactionType = "EXPENSE",
+            smsRawContent = "Spent Rs.1304.00 on card XXXX2865 at Amazon."
+        )
+        val salary = Expense(
+            id = 4,
+            amount = 80000.0,
+            date = now,
+            account = "XX717",
+            merchantName = "Salary Credit",
+            paymentMode = "CARD",
+            transactionType = "INCOME",
+            smsRawContent = "Rs.80000.00 credited to your account XX717 for Salary."
+        )
+
+        fakeExpenseDao.expensesFlow.value = listOf(cancelledFlipkart, flipkartRefund, realOrder, salary)
+
+        val viewModel = ExpenseViewModel(repository)
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.dashboardUiState.collect {}
+        }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.dashboardUiState.value
+        assertEquals(47414.0, state.grossExpenses, 0.01)
+        assertEquals(46110.0, state.totalRefunds, 0.01)
+        assertEquals(1304.0, state.totalExpenses, 0.01)
+        assertEquals(80000.0, state.totalIncome, 0.01)
+        assertEquals(78696.0, state.netBalance, 0.01)
+        assertEquals(1304.0, state.highestExpense?.amount ?: 0.0, 0.01)
+
+        val shoppingBreakdown = state.categoryBreakdowns.find { it.category.name == "Shopping" }
+        assertEquals(1304.0, shoppingBreakdown?.totalAmount ?: 0.0, 0.01)
+        assertEquals(1, shoppingBreakdown?.transactionCount)
+
+        val cardBreakdown = state.paymentModeBreakdowns.find { it.mode == "CARD" }
+        assertEquals(1304.0, cardBreakdown?.totalAmount ?: 0.0, 0.01)
+        assertEquals(1, cardBreakdown?.transactionCount)
 
         collectJob.cancel()
     }

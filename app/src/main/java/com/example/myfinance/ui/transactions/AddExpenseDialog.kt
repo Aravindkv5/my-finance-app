@@ -50,12 +50,13 @@ import com.example.myfinance.data.Category
 fun AddExpenseDialog(
     categories: List<Category>,
     onDismiss: () -> Unit,
-    onConfirm: (amount: Double, merchant: String, account: String, categoryId: Int?, paymentMode: String, transactionType: String) -> Unit
+    onConfirm: (amount: Double, merchant: String, account: String, categoryId: Int?, paymentMode: String, transactionType: String, tag: String?) -> Unit
 ) {
     var transactionType by remember { mutableStateOf("EXPENSE") }
     var amountText by remember { mutableStateOf("") }
     var merchantText by remember { mutableStateOf("") }
     var accountText by remember { mutableStateOf("Cash") }
+    var tagText by remember { mutableStateOf("") }
     var selectedPaymentMode by remember { mutableStateOf("CASH") }
     var selectedCategoryId by remember { mutableStateOf<Int?>(categories.firstOrNull()?.id) }
     var categoryDropdownExpanded by remember { mutableStateOf(false) }
@@ -191,6 +192,14 @@ fun AddExpenseDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                OutlinedTextField(
+                    value = tagText,
+                    onValueChange = { tagText = it },
+                    label = { Text("Tag (optional, e.g. Work, Travel, Split)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 // Category selector dropdown
                 Column {
                     Text(
@@ -260,7 +269,15 @@ fun AddExpenseDialog(
                 onClick = {
                     val amount = amountText.toDoubleOrNull()
                     if (amount != null && merchantText.isNotBlank()) {
-                        onConfirm(amount, merchantText.trim(), accountText.trim(), selectedCategoryId, selectedPaymentMode, transactionType)
+                        onConfirm(
+                            amount,
+                            merchantText.trim(),
+                            accountText.trim(),
+                            selectedCategoryId,
+                            selectedPaymentMode,
+                            transactionType,
+                            tagText.trim().takeIf { it.isNotBlank() }
+                        )
                     }
                 },
                 enabled = amountText.toDoubleOrNull() != null && merchantText.isNotBlank(),
