@@ -53,6 +53,34 @@ class ExpenseViewModelTest {
             return before - expensesFlow.value.size
         }
 
+        override suspend fun updateCategoryForMerchant(merchantName: String, categoryId: Int?): Int {
+            var count = 0
+            val target = merchantName.trim().lowercase()
+            expensesFlow.value = expensesFlow.value.map { exp ->
+                if (exp.merchantName?.trim()?.lowercase() == target) {
+                    count++
+                    exp.copy(categoryId = categoryId)
+                } else {
+                    exp
+                }
+            }
+            return count
+        }
+
+        override suspend fun updateTagForMerchant(merchantName: String, tag: String?): Int {
+            var count = 0
+            val target = merchantName.trim().lowercase()
+            expensesFlow.value = expensesFlow.value.map { exp ->
+                if (exp.merchantName?.trim()?.lowercase() == target) {
+                    count++
+                    exp.copy(tag = tag)
+                } else {
+                    exp
+                }
+            }
+            return count
+        }
+
         override suspend fun insertExpense(expense: Expense): Long {
             val list = expensesFlow.value.toMutableList()
             val newExpense = if (expense.id == 0) expense.copy(id = list.size + 1) else expense
@@ -692,5 +720,158 @@ class ExpenseViewModelTest {
         assertEquals(0.0, viewModel.dashboardUiState.value.totalExpenses, 0.01)
 
         collectJob.cancel()
+    }
+
+    @Test
+    fun testUncategorizedCategoryFilterMatchesNullCategoryId() = runTest {
+        val fakeExpenseDao = FakeExpenseDao()
+        val fakeCategoryDao = FakeCategoryDao()
+        val repository = ExpenseRepository(fakeExpenseDao, fakeCategoryDao)
+
+        val now = System.currentTimeMillis()
+        val categorized = Expense(1, 200.0, now, "XX1234", "Swiggy", categoryId = 1)
+        val uncategorized1 = Expense(2, 300.0, now, "XX1234", "Local Store", categoryId = null)
+        val uncategorized2 = Expense(3, 450.0, now, "XX1234", "Corner Shop", categoryId = null)
+        fakeExpenseDao.expensesFlow.value = listOf(categorized, uncategorized1, uncategorized2)
+
+        val viewModel = ExpenseViewModel(repository)
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.filteredExpenses.collect {}
+        }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.selectCategoryFilter(ExpenseViewModel.UNCATEGORIZED_CATEGORY_ID)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(
+            listOf("Local Store", "Corner Shop"),
+            viewModel.filteredExpenses.value.map { it.merchantName }
+        )
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testInvestmentTypeAndFivePeriodCategoryTagSummaries() = runTest {
+        val fakeExpenseDao = FakeExpenseDao()
+        val fakeCategoryDao = FakeCategoryDao()
+        val repository = ExpenseRepository(fakeExpenseDao, fakeCategoryDao)
+
+        repository.seedSampleDataIfEmpty()
+        assertEquals(true, fakeCategoryDao.categoriesFlow.value.any { it.name == "Investment" })
+
+        fun monthsAgo(m: Int): Long = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.DAY_OF_MONTH, 15)
+            set(java.util.Calendar.HOUR_OF_DAY, 12)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+            add(java.util.Calendar.MONTH, -m)
+        }.timeInMillis
+
+        val food = Category(1, "Food", 0xFFEF5350.toInt())
+        val invest = Category(11, "Investment", 0xFF5C6BC0.toInt())
+        fakeCategoryDao.categoriesFlow.value = listOf(food, invest)
+
+        fakeExpenseDao.expensesFlow.value = listOf(
+            Expense(1, 50000.0, monthsAgo(0), "XX717", "Salary", transactionType = Expense.TYPE_INCOME),
+            Expense(2, 1000.0, monthsAgo(0), "XX717", "Swiggy", categoryId = 1, transactionType = Expense.TYPE_EXPENSE, tag = "Personal"),
+            Expense(3, 2000.0, monthsAgo(4), "XX717", "Zomato", categoryId = 1, transactionType = Expense.TYPE_EXPENSE, tag = "Personal"),
+            Expense(4, 3000.0, monthsAgo(8), "XX717", "Cafe", categoryId = 1, transactionType = Expense.TYPE_EXPENSE, tag = "Personal"),
+            Expense(5, 4000.0, monthsAgo(15), "XX717", "Diner", categoryId = 1, transactionType = Expense.TYPE_EXPENSE, tag = "Personal"),
+            Expense(6, 10000.0, monthsAgo(0), "XX717", "Nifty 50 SIP", categoryId = 11, transactionType = Expense.TYPE_INVESTMENT, tag = "Wealth")
+        )
+
+        val viewModel = ExpenseViewModel(repository)
+        val j1 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.dashboardUiState.collect {} }
+        val j2 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.categoryPeriodSummaries.collect {} }
+        val j3 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.tagPeriodSummaries.collect {} }
+        val j4 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.filteredExpenses.collect {} }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Investment must be tracked separately from Expense & Income
+        val dash = viewModel.dashboardUiState.value
+        assertEquals(50000.0, dash.totalIncome, 0.01)
+        assertEquals(1000.0, dash.totalExpenses, 0.01)
+        assertEquals(10000.0, dash.totalInvestments, 0.01)
+        assertEquals(39000.0, dash.netBalance, 0.01)
+
+        // Food 5-period breakdown: 1000 (This Month) | 1000 (3M) | 3000 (6M) | 6000 (1Y) | 10000 (All)
+        val foodSummary = viewModel.categoryPeriodSummaries.value.first { it.name == "Food" }
+        assertEquals(listOf(1000.0, 1000.0, 3000.0, 6000.0, 10000.0), foodSummary.periods.map { it.totalAmount })
+
+        // Personal tag 5-period breakdown matches
+        val personalSummary = viewModel.tagPeriodSummaries.value.first { it.name == "Personal" }
+        assertEquals(listOf(1000.0, 1000.0, 3000.0, 6000.0, 10000.0), personalSummary.periods.map { it.totalAmount })
+
+        // Filter by INVESTMENT type
+        viewModel.selectTypeFilter(Expense.TYPE_INVESTMENT)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("Nifty 50 SIP"), viewModel.filteredExpenses.value.map { it.merchantName })
+
+        j1.cancel(); j2.cancel(); j3.cancel(); j4.cancel()
+    }
+
+    @Test
+    fun testInsightsIncludesRefundAndIncomeAndBulkMerchantCategoryTagAndCreateCategory() = runTest {
+        val fakeExpenseDao = FakeExpenseDao()
+        val fakeCategoryDao = FakeCategoryDao()
+        val repository = ExpenseRepository(fakeExpenseDao, fakeCategoryDao)
+
+        repository.seedSampleDataIfEmpty()
+        val refundCat = fakeCategoryDao.categoriesFlow.value.first { it.name == "Refund" }
+        val salaryCat = fakeCategoryDao.categoriesFlow.value.first { it.name == "Salary" }
+        val billsCat = fakeCategoryDao.categoriesFlow.value.first { it.name == "Bills & Utilities" }
+
+        val now = System.currentTimeMillis()
+        val z1 = Expense(1, 51.0, now, "XX717", "Zarivault", categoryId = null, transactionType = Expense.TYPE_EXPENSE)
+        val z2 = Expense(2, 51.0, now - 86_400_000L, "XX717", "zarivault", categoryId = null, transactionType = Expense.TYPE_EXPENSE)
+        val other = Expense(3, 200.0, now, "XX717", "Cafe", categoryId = null, transactionType = Expense.TYPE_EXPENSE)
+        val refundItem = Expense(4, 1500.0, now, "XX717", "Refund", categoryId = refundCat.id, transactionType = Expense.TYPE_INCOME)
+        val salaryItem = Expense(5, 60000.0, now, "XX717", "Acme Salary", categoryId = salaryCat.id, transactionType = Expense.TYPE_INCOME)
+        fakeExpenseDao.expensesFlow.value = listOf(z1, z2, other, refundItem, salaryItem)
+
+        val viewModel = ExpenseViewModel(repository)
+        val j1 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.categoryPeriodSummaries.collect {} }
+        val j2 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.allExpenses.collect {} }
+        val j3 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.allCategories.collect {} }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Refund and Salary must show real totals in Insights (not 0.0!)
+        val refundSummary = viewModel.categoryPeriodSummaries.value.first { it.name == "Refund" }
+        assertEquals(1500.0, refundSummary.thisMonthAmount, 0.01)
+        assertEquals(1, refundSummary.allTimeCount)
+        val salarySummary = viewModel.categoryPeriodSummaries.value.first { it.name == "Salary" }
+        assertEquals(60000.0, salarySummary.thisMonthAmount, 0.01)
+
+        // Bulk move Zarivault to Bills & Utilities — must update BOTH z1 & z2, NOT Cafe
+        viewModel.updateExpenseCategory(z1, billsCat.id)
+        testDispatcher.scheduler.advanceUntilIdle()
+        val afterCat = fakeExpenseDao.expensesFlow.value
+        assertEquals(billsCat.id, afterCat.first { it.id == 1 }.categoryId)
+        assertEquals(billsCat.id, afterCat.first { it.id == 2 }.categoryId)
+        assertEquals(null, afterCat.first { it.id == 3 }.categoryId)
+
+        // Bulk tag Zarivault as "Subscription" — must update BOTH z1 & z2, NOT Cafe
+        viewModel.updateExpenseTag(z1, "Subscription")
+        testDispatcher.scheduler.advanceUntilIdle()
+        val afterTag = fakeExpenseDao.expensesFlow.value
+        assertEquals("Subscription", afterTag.first { it.id == 1 }.tag)
+        assertEquals("Subscription", afterTag.first { it.id == 2 }.tag)
+        assertEquals(null, afterTag.first { it.id == 3 }.tag)
+
+        // Create a custom category (duplicate case-insensitive should not create second row)
+        var createdId = -1
+        viewModel.addCategory("Health", 0xFF26A69A.toInt()) { id -> createdId = id }
+        testDispatcher.scheduler.advanceUntilIdle()
+        val countAfterFirst = fakeCategoryDao.categoriesFlow.value.count { it.name.equals("Health", ignoreCase = true) }
+        assertEquals(1, countAfterFirst)
+        assertEquals(true, createdId > 0)
+
+        viewModel.addCategory("health", 0xFF26A69A.toInt())
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(1, fakeCategoryDao.categoriesFlow.value.count { it.name.equals("Health", ignoreCase = true) })
+
+        j1.cancel(); j2.cancel(); j3.cancel()
     }
 }

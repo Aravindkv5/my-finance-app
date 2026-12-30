@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -36,11 +40,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -67,12 +72,15 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.myfinance.data.Category
 import com.example.myfinance.data.Expense
+import com.example.myfinance.ui.components.CategoryPickerSheet
+import com.example.myfinance.ui.components.CreateCategoryDialog
+import com.example.myfinance.util.SmsTransactionParser
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TransactionDetailPane(
     expense: Expense?,
@@ -83,6 +91,8 @@ fun TransactionDetailPane(
     availableTags: List<String> = emptyList(),
     onTagChanged: (Expense, String?) -> Unit = { _, _ -> },
     onStatusChanged: (Expense, String) -> Unit = { _, _ -> },
+    onTypeChanged: (Expense, String) -> Unit = { _, _ -> },
+    onAddCategory: (name: String, color: Int, onCreated: (Int) -> Unit) -> Unit = { _, _, _ -> },
     onBack: (() -> Unit)? = null
 ) {
     if (expense == null) {
@@ -106,7 +116,9 @@ fun TransactionDetailPane(
 
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showTagDialog by remember { mutableStateOf(false) }
-    var categoryDropdownExpanded by remember { mutableStateOf(false) }
+    var showCategorySheet by remember { mutableStateOf(false) }
+    var showCreateCategoryDialog by remember { mutableStateOf(false) }
+    val isBulkMerchant = !SmsTransactionParser.isGenericMerchant(expense.merchantName)
 
     val currentCategory = categories.find { it.id == expense.categoryId }
 
@@ -152,7 +164,23 @@ fun TransactionDetailPane(
         }
 
         // Header Card (Amount & Merchant)
-        val isIncome = expense.transactionType == "INCOME"
+        val isIncome = expense.transactionType == Expense.TYPE_INCOME
+        val isInvestment = expense.transactionType == Expense.TYPE_INVESTMENT
+        val heroIconBg = when {
+            isIncome -> Color(0xFFE8F5E9)
+            isInvestment -> Color(0xFFE8EAF6)
+            else -> MaterialTheme.colorScheme.primaryContainer
+        }
+        val heroIconTint = when {
+            isIncome -> Color(0xFF2E7D32)
+            isInvestment -> Color(0xFF3949AB)
+            else -> MaterialTheme.colorScheme.onPrimaryContainer
+        }
+        val heroIcon = when {
+            isIncome -> Icons.AutoMirrored.Rounded.TrendingUp
+            isInvestment -> Icons.Rounded.Savings
+            else -> Icons.AutoMirrored.Rounded.ReceiptLong
+        }
 
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -169,14 +197,14 @@ fun TransactionDetailPane(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = if (isIncome) Color(0xFFE8F5E9) else MaterialTheme.colorScheme.primaryContainer,
+                    color = heroIconBg,
                     modifier = Modifier.size(64.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ReceiptLong,
+                            imageVector = heroIcon,
                             contentDescription = null,
-                            tint = if (isIncome) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onPrimaryContainer,
+                            tint = heroIconTint,
                             modifier = Modifier.size(32.dp)
                         )
                     }
@@ -195,13 +223,18 @@ fun TransactionDetailPane(
 
                 val isExcluded = expense.status == Expense.STATUS_CANCELLED || expense.status == Expense.STATUS_REFUNDED
                 Text(
-                    text = if (isIncome) "+ ${currencyFormat.format(expense.amount)}" else "- ${currencyFormat.format(expense.amount)}",
+                    text = when {
+                        isIncome -> "+ ${currencyFormat.format(expense.amount)}"
+                        isInvestment -> currencyFormat.format(expense.amount)
+                        else -> "- ${currencyFormat.format(expense.amount)}"
+                    },
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.ExtraBold,
                     textDecoration = if (isExcluded) TextDecoration.LineThrough else TextDecoration.None,
                     color = when {
                         isExcluded -> MaterialTheme.colorScheme.onSurfaceVariant
                         isIncome -> Color(0xFF2E7D32)
+                        isInvestment -> Color(0xFF5C6BC0)
                         else -> MaterialTheme.colorScheme.error
                     },
                     textAlign = TextAlign.Center
@@ -209,20 +242,28 @@ fun TransactionDetailPane(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     PaymentModeBadge(paymentMode = expense.paymentMode)
 
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (isIncome) Color(0xFFE8F5E9) else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+                        color = when {
+                            isIncome -> Color(0xFFE8F5E9)
+                            isInvestment -> Color(0xFFE8EAF6)
+                            else -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+                        }
                     ) {
                         Text(
                             text = expense.transactionType.uppercase(),
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isIncome) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onErrorContainer,
+                            color = when {
+                                isIncome -> Color(0xFF2E7D32)
+                                isInvestment -> Color(0xFF3949AB)
+                                else -> MaterialTheme.colorScheme.onErrorContainer
+                            },
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
@@ -255,14 +296,48 @@ fun TransactionDetailPane(
             }
         }
 
-        // Category Picker Card
+        // Transaction Type Card (Expense / Income / Investment)
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Transaction Type",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val types = listOf(
+                        Expense.TYPE_EXPENSE to "Expense",
+                        Expense.TYPE_INCOME to "Income",
+                        Expense.TYPE_INVESTMENT to "Invest"
+                    )
+                    types.forEachIndexed { index, (typeKey, label) ->
+                        SegmentedButton(
+                            selected = expense.transactionType.equals(typeKey, ignoreCase = true),
+                            onClick = { onTypeChanged(expense, typeKey) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = types.size),
+                            label = { Text(label, maxLines = 1, softWrap = false) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Category Picker Card (opens searchable FlowRow bottom sheet)
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -284,58 +359,28 @@ fun TransactionDetailPane(
                         )
                     }
 
-                    Box {
-                        TextButton(
-                            onClick = { categoryDropdownExpanded = true }
-                        ) {
-                            val catColor = currentCategory?.color?.let { Color(it) } ?: Color.Gray
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(catColor)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = currentCategory?.name ?: "Uncategorized",
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = categoryDropdownExpanded,
-                            onDismissRequest = { categoryDropdownExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Uncategorized") },
-                                onClick = {
-                                    onCategoryChanged(expense, null)
-                                    categoryDropdownExpanded = false
-                                }
-                            )
-                            categories.forEach { category ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            val color = category.color?.let { Color(it) } ?: Color.Gray
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(10.dp)
-                                                    .clip(CircleShape)
-                                                    .background(color)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(category.name)
-                                        }
-                                    },
-                                    onClick = {
-                                        onCategoryChanged(expense, category.id)
-                                        categoryDropdownExpanded = false
-                                    }
-                                )
-                            }
-                        }
+                    TextButton(onClick = { showCategorySheet = true }) {
+                        val catColor = currentCategory?.color?.let { Color(it) } ?: Color.Gray
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(catColor)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = currentCategory?.name ?: "Uncategorized",
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
                     }
+                }
+                if (isBulkMerchant) {
+                    Text(
+                        text = "Applies to all \"${expense.merchantName}\" transactions",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -345,52 +390,64 @@ fun TransactionDetailPane(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Label,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Tag",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                TextButton(onClick = { showTagDialog = true }) {
-                    val currentTag = expense.tag?.takeIf { it.isNotBlank() }
-                    if (currentTag != null) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer
-                        ) {
-                            Text(
-                                text = currentTag,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Rounded.Edit,
+                            imageVector = Icons.AutoMirrored.Rounded.Label,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Add Tag", fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Tag",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
+
+                    TextButton(onClick = { showTagDialog = true }) {
+                        val currentTag = expense.tag?.takeIf { it.isNotBlank() }
+                        if (currentTag != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer
+                            ) {
+                                Text(
+                                    text = currentTag,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Add Tag", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (isBulkMerchant) {
+                    Text(
+                        text = "Applies to all \"${expense.merchantName}\" transactions",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -416,9 +473,10 @@ fun TransactionDetailPane(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     listOf(
                         Triple(Expense.STATUS_COMPLETED, "Active", Icons.Rounded.CheckCircle),
@@ -429,15 +487,14 @@ fun TransactionDetailPane(
                         FilterChip(
                             selected = selected,
                             onClick = { onStatusChanged(expense, statusKey) },
-                            label = { Text(label) },
+                            label = { Text(label, maxLines = 1, softWrap = false) },
                             leadingIcon = {
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
-                            },
-                            modifier = Modifier.weight(1f)
+                            }
                         )
                     }
                 }
@@ -597,6 +654,34 @@ fun TransactionDetailPane(
             onSave = { newTag ->
                 showTagDialog = false
                 onTagChanged(expense, newTag)
+            }
+        )
+    }
+
+    if (showCategorySheet) {
+        CategoryPickerSheet(
+            categories = categories,
+            selectedCategoryId = expense.categoryId,
+            subtitle = if (isBulkMerchant) "Applies to all \"${expense.merchantName}\" transactions" else null,
+            onCategorySelected = { catId ->
+                onCategoryChanged(expense, catId)
+            },
+            onNewCategoryClick = {
+                showCategorySheet = false
+                showCreateCategoryDialog = true
+            },
+            onDismiss = { showCategorySheet = false }
+        )
+    }
+
+    if (showCreateCategoryDialog) {
+        CreateCategoryDialog(
+            onDismiss = { showCreateCategoryDialog = false },
+            onCreate = { name, color ->
+                showCreateCategoryDialog = false
+                onAddCategory(name, color) { newId ->
+                    onCategoryChanged(expense, newId)
+                }
             }
         )
     }

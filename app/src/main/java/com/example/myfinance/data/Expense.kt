@@ -33,6 +33,10 @@ data class Expense(
     @ColumnInfo(name = "status", defaultValue = "'COMPLETED'") val status: String = STATUS_COMPLETED
 ) {
     companion object {
+        const val TYPE_EXPENSE = "EXPENSE"
+        const val TYPE_INCOME = "INCOME"
+        const val TYPE_INVESTMENT = "INVESTMENT"
+
         const val STATUS_COMPLETED = "COMPLETED"
         const val STATUS_CANCELLED = "CANCELLED"
         const val STATUS_REFUNDED = "REFUNDED"

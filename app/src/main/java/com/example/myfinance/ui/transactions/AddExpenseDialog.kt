@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,13 +49,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.myfinance.data.Category
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddExpenseDialog(
     categories: List<Category>,
     onDismiss: () -> Unit,
     onConfirm: (amount: Double, merchant: String, account: String, categoryId: Int?, paymentMode: String, transactionType: String, tag: String?) -> Unit
 ) {
-    var transactionType by remember { mutableStateOf("EXPENSE") }
+    var transactionType by remember { mutableStateOf(com.example.myfinance.data.Expense.TYPE_EXPENSE) }
     var amountText by remember { mutableStateOf("") }
     var merchantText by remember { mutableStateOf("") }
     var accountText by remember { mutableStateOf("Cash") }
@@ -67,7 +71,11 @@ fun AddExpenseDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (transactionType == "INCOME") "Add New Income" else "Add New Expense",
+                text = when (transactionType) {
+                    com.example.myfinance.data.Expense.TYPE_INCOME -> "Add New Income"
+                    com.example.myfinance.data.Expense.TYPE_INVESTMENT -> "Add New Investment"
+                    else -> "Add New Expense"
+                },
                 fontWeight = FontWeight.Bold
             )
         },
@@ -76,17 +84,16 @@ fun AddExpenseDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                // Transaction Type Toggle (Expense vs Income)
-                Row(
+                // Transaction Type Toggle (Expense / Income / Investment)
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     FilterChip(
-                        selected = transactionType == "EXPENSE",
-                        onClick = {
-                            transactionType = "EXPENSE"
-                        },
-                        label = { Text("Expense", fontWeight = FontWeight.Bold) },
+                        selected = transactionType == com.example.myfinance.data.Expense.TYPE_EXPENSE,
+                        onClick = { transactionType = com.example.myfinance.data.Expense.TYPE_EXPENSE },
+                        label = { Text("Expense", fontWeight = FontWeight.Bold, maxLines = 1) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.TrendingDown,
@@ -98,20 +105,19 @@ fun AddExpenseDialog(
                             selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
                             selectedLeadingIconColor = MaterialTheme.colorScheme.onErrorContainer
-                        ),
-                        modifier = Modifier.weight(1f)
+                        )
                     )
 
                     FilterChip(
-                        selected = transactionType == "INCOME",
+                        selected = transactionType == com.example.myfinance.data.Expense.TYPE_INCOME,
                         onClick = {
-                            transactionType = "INCOME"
+                            transactionType = com.example.myfinance.data.Expense.TYPE_INCOME
                             val salaryCat = categories.find { it.name.equals("Salary", ignoreCase = true) || it.name.equals("Income", ignoreCase = true) }
                             if (salaryCat != null) {
                                 selectedCategoryId = salaryCat.id
                             }
                         },
-                        label = { Text("Income", fontWeight = FontWeight.Bold) },
+                        label = { Text("Income", fontWeight = FontWeight.Bold, maxLines = 1) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
@@ -123,8 +129,31 @@ fun AddExpenseDialog(
                             selectedContainerColor = Color(0xFFE8F5E9),
                             selectedLabelColor = Color(0xFF2E7D32),
                             selectedLeadingIconColor = Color(0xFF2E7D32)
-                        ),
-                        modifier = Modifier.weight(1f)
+                        )
+                    )
+
+                    FilterChip(
+                        selected = transactionType == com.example.myfinance.data.Expense.TYPE_INVESTMENT,
+                        onClick = {
+                            transactionType = com.example.myfinance.data.Expense.TYPE_INVESTMENT
+                            val invCat = categories.find { it.name.equals("Investment", ignoreCase = true) }
+                            if (invCat != null) {
+                                selectedCategoryId = invCat.id
+                            }
+                        },
+                        label = { Text("Investment", fontWeight = FontWeight.Bold, maxLines = 1) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Savings,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFFE8EAF6),
+                            selectedLabelColor = Color(0xFF3949AB),
+                            selectedLeadingIconColor = Color(0xFF3949AB)
+                        )
                     )
                 }
 
@@ -140,7 +169,15 @@ fun AddExpenseDialog(
                 OutlinedTextField(
                     value = merchantText,
                     onValueChange = { merchantText = it },
-                    label = { Text(if (transactionType == "INCOME") "Source / Description (e.g. Salary, Bonus)" else "Merchant / Description") },
+                    label = {
+                        Text(
+                            when (transactionType) {
+                                com.example.myfinance.data.Expense.TYPE_INCOME -> "Source / Description (e.g. Salary, Bonus)"
+                                com.example.myfinance.data.Expense.TYPE_INVESTMENT -> "Fund / Asset (e.g. Nifty 50 SIP, FD)"
+                                else -> "Merchant / Description"
+                            }
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -281,16 +318,25 @@ fun AddExpenseDialog(
                     }
                 },
                 enabled = amountText.toDoubleOrNull() != null && merchantText.isNotBlank(),
-                colors = if (transactionType == "INCOME") {
-                    ButtonDefaults.buttonColors(
+                colors = when (transactionType) {
+                    com.example.myfinance.data.Expense.TYPE_INCOME -> ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF2E7D32),
                         contentColor = Color.White
                     )
-                } else {
-                    ButtonDefaults.buttonColors()
+                    com.example.myfinance.data.Expense.TYPE_INVESTMENT -> ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF3949AB),
+                        contentColor = Color.White
+                    )
+                    else -> ButtonDefaults.buttonColors()
                 }
             ) {
-                Text(if (transactionType == "INCOME") "Add Income" else "Add Expense")
+                Text(
+                    when (transactionType) {
+                        com.example.myfinance.data.Expense.TYPE_INCOME -> "Add Income"
+                        com.example.myfinance.data.Expense.TYPE_INVESTMENT -> "Add Investment"
+                        else -> "Add Expense"
+                    }
+                )
             }
         },
         dismissButton = {

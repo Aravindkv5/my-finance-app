@@ -43,6 +43,14 @@ class ExpenseRepository(
         return expenseDao.existsBySms(smsRawContent, date)
     }
 
+    suspend fun updateCategoryForMerchant(merchantName: String, categoryId: Int?): Int {
+        return expenseDao.updateCategoryForMerchant(merchantName, categoryId)
+    }
+
+    suspend fun updateTagForMerchant(merchantName: String, tag: String?): Int {
+        return expenseDao.updateTagForMerchant(merchantName, tag)
+    }
+
     suspend fun getCategoryByName(name: String): Category? {
         return categoryDao.getCategoryByName(name)
     }
@@ -59,7 +67,8 @@ class ExpenseRepository(
             Category(id = 7, name = "Salary", color = 0xFF4CAF50.toInt()),
             Category(id = 8, name = "Income", color = 0xFF66BB6A.toInt()),
             Category(id = 9, name = "Refund", color = 0xFF26C6DA.toInt()),
-            Category(id = 10, name = "Cashback", color = 0xFF81C784.toInt())
+            Category(id = 10, name = "Cashback", color = 0xFF81C784.toInt()),
+            Category(id = 11, name = "Investment", color = 0xFF5C6BC0.toInt())
         )
 
         for (cat in defaultCategories) {

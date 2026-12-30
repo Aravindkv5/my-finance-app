@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.FilterListOff
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.Card
@@ -78,9 +81,11 @@ fun TransactionListScreen(
     modifier: Modifier = Modifier,
     selectedPaymentMode: String? = null,
     selectedTag: String? = null,
+    selectedType: String? = null,
     availableTags: List<String> = emptyList(),
     onPaymentModeSelected: (String?) -> Unit = {},
     onTagSelected: (String?) -> Unit = {},
+    onTypeSelected: (String?) -> Unit = {},
     onClearAllFilters: () -> Unit = {},
     onShareCsvClick: () -> Unit = {},
     onSaveCsvClick: () -> Unit = {},
@@ -98,6 +103,7 @@ fun TransactionListScreen(
     val hasActiveFilters = selectedCategoryId != null ||
         selectedPaymentMode != null ||
         !selectedTag.isNullOrBlank() ||
+        !selectedType.isNullOrBlank() ||
         searchQuery.isNotEmpty()
 
     Column(
@@ -246,6 +252,44 @@ fun TransactionListScreen(
                 }
             }
 
+            // Transaction Type Filter Chips Row
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                item {
+                    Text(
+                        text = "Type:",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = selectedType.isNullOrBlank(),
+                        onClick = { onTypeSelected(null) },
+                        label = { Text("All Types") }
+                    )
+                }
+                listOf(
+                    Expense.TYPE_EXPENSE to "Expense",
+                    Expense.TYPE_INCOME to "Income",
+                    Expense.TYPE_INVESTMENT to "Investment"
+                ).forEach { (typeKey, label) ->
+                    item {
+                        val isSelected = selectedType?.equals(typeKey, ignoreCase = true) == true
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onTypeSelected(if (isSelected) null else typeKey) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+
             // Category Filter Chips Row
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -267,6 +311,27 @@ fun TransactionListScreen(
                         selected = selectedCategoryId == null,
                         onClick = { onCategorySelected(null) },
                         label = { Text("All Categories") }
+                    )
+                }
+
+                item {
+                    val isSelected = selectedCategoryId == com.example.myfinance.ui.viewmodel.ExpenseViewModel.UNCATEGORIZED_CATEGORY_ID
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            onCategorySelected(
+                                if (isSelected) null else com.example.myfinance.ui.viewmodel.ExpenseViewModel.UNCATEGORIZED_CATEGORY_ID
+                            )
+                        },
+                        label = { Text("Uncategorized") },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF9E9E9E))
+                            )
+                        }
                     )
                 }
 
@@ -379,6 +444,7 @@ fun TransactionListScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TransactionRowCard(
     expense: Expense,
@@ -389,7 +455,8 @@ fun TransactionRowCard(
     modifier: Modifier = Modifier
 ) {
     val categoryColor = category?.color?.let { Color(it) } ?: Color.Gray
-    val isIncome = expense.transactionType == "INCOME"
+    val isIncome = expense.transactionType == Expense.TYPE_INCOME
+    val isInvestment = expense.transactionType == Expense.TYPE_INVESTMENT
 
     Card(
         modifier = modifier
@@ -414,14 +481,26 @@ fun TransactionRowCard(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = if (isIncome) Color(0xFFE8F5E9) else categoryColor.copy(alpha = 0.15f),
+                    color = when {
+                        isIncome -> Color(0xFFE8F5E9)
+                        isInvestment -> Color(0xFFE8EAF6)
+                        else -> categoryColor.copy(alpha = 0.15f)
+                    },
                     modifier = Modifier.size(44.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (isIncome) Icons.AutoMirrored.Rounded.TrendingUp else Icons.AutoMirrored.Rounded.ReceiptLong,
+                            imageVector = when {
+                                isIncome -> Icons.AutoMirrored.Rounded.TrendingUp
+                                isInvestment -> Icons.Rounded.Savings
+                                else -> Icons.AutoMirrored.Rounded.ReceiptLong
+                            },
                             contentDescription = null,
-                            tint = if (isIncome) Color(0xFF2E7D32) else categoryColor,
+                            tint = when {
+                                isIncome -> Color(0xFF2E7D32)
+                                isInvestment -> Color(0xFF3949AB)
+                                else -> categoryColor
+                            },
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -436,7 +515,8 @@ fun TransactionRowCard(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         if (!expense.smsRawContent.isNullOrBlank()) {
                             Spacer(modifier = Modifier.width(6.dp))
@@ -451,9 +531,10 @@ fun TransactionRowCard(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
                     ) {
                         PaymentModeBadge(paymentMode = expense.paymentMode)
 
@@ -511,15 +592,15 @@ fun TransactionRowCard(
                             }
                         }
 
-                        if (isIncome) {
+                        if (isIncome || isInvestment) {
                             Surface(
                                 shape = RoundedCornerShape(4.dp),
-                                color = Color(0xFFE8F5E9)
+                                color = if (isIncome) Color(0xFFE8F5E9) else Color(0xFFE8EAF6)
                             ) {
                                 Text(
-                                    text = "INCOME",
+                                    text = if (isIncome) "INCOME" else "INVESTMENT",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF2E7D32),
+                                    color = if (isIncome) Color(0xFF2E7D32) else Color(0xFF3949AB),
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
@@ -543,13 +624,18 @@ fun TransactionRowCard(
 
             val isExcluded = expense.status == Expense.STATUS_CANCELLED || expense.status == Expense.STATUS_REFUNDED
             Text(
-                text = if (isIncome) "+ ${currencyFormat.format(expense.amount)}" else "- ${currencyFormat.format(expense.amount)}",
+                text = when {
+                    isIncome -> "+ ${currencyFormat.format(expense.amount)}"
+                    isInvestment -> currencyFormat.format(expense.amount)
+                    else -> "- ${currencyFormat.format(expense.amount)}"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 textDecoration = if (isExcluded) TextDecoration.LineThrough else TextDecoration.None,
                 color = when {
                     isExcluded -> MaterialTheme.colorScheme.onSurfaceVariant
                     isIncome -> Color(0xFF2E7D32)
+                    isInvestment -> Color(0xFF5C6BC0)
                     else -> MaterialTheme.colorScheme.error
                 }
             )

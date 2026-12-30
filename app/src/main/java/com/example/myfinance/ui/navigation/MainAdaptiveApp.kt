@@ -1,6 +1,7 @@
 package com.example.myfinance.ui.navigation
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
@@ -38,6 +40,7 @@ import com.example.myfinance.data.Expense
 import com.example.myfinance.data.ExpenseRepository
 import com.example.myfinance.ui.components.ThemeSelectionDialog
 import com.example.myfinance.ui.dashboard.DashboardScreen
+import com.example.myfinance.ui.insights.InsightsScreen
 import com.example.myfinance.ui.transactions.AddExpenseDialog
 import com.example.myfinance.ui.transactions.TransactionDetailPane
 import com.example.myfinance.ui.transactions.TransactionListScreen
@@ -62,7 +65,10 @@ fun MainAdaptiveApp(
     val selectedCategoryId by viewModel.selectedCategoryFilter.collectAsStateWithLifecycle()
     val selectedPaymentModeFilter by viewModel.selectedPaymentModeFilter.collectAsStateWithLifecycle()
     val selectedTagFilter by viewModel.selectedTagFilter.collectAsStateWithLifecycle()
+    val selectedTypeFilter by viewModel.selectedTypeFilter.collectAsStateWithLifecycle()
     val allTags by viewModel.allTags.collectAsStateWithLifecycle()
+    val categoryPeriodSummaries by viewModel.categoryPeriodSummaries.collectAsStateWithLifecycle()
+    val tagPeriodSummaries by viewModel.tagPeriodSummaries.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedExpenseId by viewModel.selectedExpenseId.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -127,6 +133,23 @@ fun MainAdaptiveApp(
                 },
                 label = { Text("Transactions") }
             )
+            item(
+                selected = currentRoute == NavRoute.Insights,
+                onClick = {
+                    if (currentRoute != NavRoute.Insights) {
+                        viewModel.selectExpense(null)
+                        backStack.clear()
+                        backStack.add(NavRoute.Insights)
+                    }
+                },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Insights,
+                        contentDescription = "Insights"
+                    )
+                },
+                label = { Text("Insights") }
+            )
         },
         modifier = modifier
     ) {
@@ -161,6 +184,17 @@ fun MainAdaptiveApp(
                                 onPaymentModeClick = { mode ->
                                     viewModel.selectPaymentModeFilter(mode)
                                 },
+                                onRefundsClick = {
+                                    viewModel.clearAllFilters()
+                                    val refundCatId = dashboardState.refundCategoryId
+                                    if (refundCatId != null) {
+                                        viewModel.selectCategoryFilter(refundCatId)
+                                    } else {
+                                        viewModel.updateSearchQuery("refund")
+                                    }
+                                    viewModel.selectExpense(null)
+                                    backStack.add(NavRoute.Transactions)
+                                },
                                 onExpenseClick = { expense ->
                                     viewModel.selectExpense(expense.id)
                                     backStack.add(NavRoute.TransactionDetail(expense.id))
@@ -169,7 +203,7 @@ fun MainAdaptiveApp(
                                 onShareCsvClick = { viewModel.shareCsv(context) },
                                 onSaveCsvClick = { createDocumentLauncher.launch("expenses_export.csv") },
                                 onImportCsvClick = { openDocumentLauncher.launch("*/*") },
-                                onScanSmsClick = { viewModel.scanPastSms(context, showNoNewToast = true) },
+                                onScanSmsClick = { viewModel.scanPastSms(context, showNoNewToast = true, forceFullScan = true) },
                                 isScanningSms = isScanningSms,
                                 smsScanScannedCount = smsScanScannedCount,
                                 smsScanTotalCount = smsScanTotalCount,
@@ -188,6 +222,7 @@ fun MainAdaptiveApp(
                                 selectedCategoryId = selectedCategoryId,
                                 selectedPaymentMode = selectedPaymentModeFilter,
                                 selectedTag = selectedTagFilter,
+                                selectedType = selectedTypeFilter,
                                 availableTags = allTags,
                                 searchQuery = searchQuery,
                                 selectedExpenseId = selectedExpenseId,
@@ -195,6 +230,7 @@ fun MainAdaptiveApp(
                                 onCategorySelected = { viewModel.selectCategoryFilter(it) },
                                 onPaymentModeSelected = { viewModel.selectPaymentModeFilter(it) },
                                 onTagSelected = { viewModel.selectTagFilter(it) },
+                                onTypeSelected = { viewModel.selectTypeFilter(it) },
                                 onClearAllFilters = { viewModel.clearAllFilters() },
                                 onExpenseClick = { expense ->
                                     viewModel.selectExpense(expense.id)
@@ -208,6 +244,12 @@ fun MainAdaptiveApp(
                                 onStatusChanged = { expense, status ->
                                     viewModel.updateExpenseStatus(expense, status)
                                 },
+                                onTypeChanged = { expense, type ->
+                                    viewModel.updateExpenseType(expense, type)
+                                },
+                                onAddCategory = { name, color, onCreated ->
+                                    viewModel.addCategory(name, color, onCreated)
+                                },
                                 onDeleteExpense = { expense ->
                                     viewModel.deleteExpense(expense)
                                 },
@@ -215,10 +257,39 @@ fun MainAdaptiveApp(
                                 onShareCsvClick = { viewModel.shareCsv(context, filteredExpenses) },
                                 onSaveCsvClick = { createDocumentLauncher.launch("expenses_export.csv") },
                                 onImportCsvClick = { openDocumentLauncher.launch("*/*") },
-                                onScanSmsClick = { viewModel.scanPastSms(context, showNoNewToast = true) },
+                                onScanSmsClick = { viewModel.scanPastSms(context, showNoNewToast = true, forceFullScan = true) },
                                 isScanningSms = isScanningSms,
                                 smsScanScannedCount = smsScanScannedCount,
                                 smsScanTotalCount = smsScanTotalCount,
+                                onOpenThemeDialog = { showThemeDialog = true }
+                            )
+                        }
+                        is NavRoute.Insights -> {
+                            InsightsScreen(
+                                categorySummaries = categoryPeriodSummaries,
+                                tagSummaries = tagPeriodSummaries,
+                                onViewTransactionsForCategory = { categoryId ->
+                                    viewModel.clearAllFilters()
+                                    viewModel.selectTimeframe(com.example.myfinance.ui.viewmodel.Timeframe.ALL)
+                                    viewModel.selectCategoryFilter(categoryId)
+                                    viewModel.selectExpense(null)
+                                    backStack.add(NavRoute.Transactions)
+                                },
+                                onViewTransactionsForTag = { tagName ->
+                                    viewModel.clearAllFilters()
+                                    viewModel.selectTimeframe(com.example.myfinance.ui.viewmodel.Timeframe.ALL)
+                                    viewModel.selectTagFilter(tagName)
+                                    viewModel.selectExpense(null)
+                                    backStack.add(NavRoute.Transactions)
+                                },
+                                onAddCategory = { name, color ->
+                                    viewModel.addCategory(name, color)
+                                },
+                                onShareCsvClick = { viewModel.shareCsv(context) },
+                                onSaveCsvClick = { createDocumentLauncher.launch("expenses_export.csv") },
+                                onImportCsvClick = { openDocumentLauncher.launch("*/*") },
+                                onScanSmsClick = { viewModel.scanPastSms(context, showNoNewToast = true, forceFullScan = true) },
+                                isScanningSms = isScanningSms,
                                 onOpenThemeDialog = { showThemeDialog = true }
                             )
                         }
@@ -236,6 +307,12 @@ fun MainAdaptiveApp(
                                 },
                                 onStatusChanged = { exp, status ->
                                     viewModel.updateExpenseStatus(exp, status)
+                                },
+                                onTypeChanged = { exp, type ->
+                                    viewModel.updateExpenseType(exp, type)
+                                },
+                                onAddCategory = { name, color, onCreated ->
+                                    viewModel.addCategory(name, color, onCreated)
                                 },
                                 onDeleteExpense = { exp ->
                                     viewModel.deleteExpense(exp)
@@ -300,10 +377,14 @@ fun AdaptiveTransactionsScreen(
     onAddExpenseClick: () -> Unit,
     modifier: Modifier = Modifier,
     selectedTag: String? = null,
+    selectedType: String? = null,
     availableTags: List<String> = emptyList(),
     onTagSelected: (String?) -> Unit = {},
+    onTypeSelected: (String?) -> Unit = {},
     onTagChanged: (Expense, String?) -> Unit = { _, _ -> },
     onStatusChanged: (Expense, String) -> Unit = { _, _ -> },
+    onTypeChanged: (Expense, String) -> Unit = { _, _ -> },
+    onAddCategory: (name: String, color: Int, onCreated: (Int) -> Unit) -> Unit = { _, _, _ -> },
     onShareCsvClick: () -> Unit = {},
     onSaveCsvClick: () -> Unit = {},
     onImportCsvClick: () -> Unit = {},
@@ -316,6 +397,14 @@ fun AdaptiveTransactionsScreen(
     val navigator = rememberListDetailPaneScaffoldNavigator<Int>()
     val coroutineScope = rememberCoroutineScope()
 
+    // Intercept system back while viewing a transaction detail so it returns to the
+    // filtered Transactions list (e.g., Refund category) instead of popping back to Dashboard.
+    BackHandler(enabled = navigator.canNavigateBack()) {
+        coroutineScope.launch {
+            navigator.navigateBack()
+        }
+    }
+
     ListDetailPaneScaffold(
         directive = navigator.scaffoldDirective,
         value = navigator.scaffoldValue,
@@ -327,12 +416,14 @@ fun AdaptiveTransactionsScreen(
                     selectedCategoryId = selectedCategoryId,
                     selectedPaymentMode = selectedPaymentMode,
                     selectedTag = selectedTag,
+                    selectedType = selectedType,
                     availableTags = availableTags,
                     searchQuery = searchQuery,
                     onSearchQueryChanged = onSearchQueryChanged,
                     onCategorySelected = onCategorySelected,
                     onPaymentModeSelected = onPaymentModeSelected,
                     onTagSelected = onTagSelected,
+                    onTypeSelected = onTypeSelected,
                     onClearAllFilters = onClearAllFilters,
                     onExpenseClick = { expense ->
                         onExpenseClick(expense)
@@ -363,6 +454,8 @@ fun AdaptiveTransactionsScreen(
                     availableTags = availableTags,
                     onTagChanged = onTagChanged,
                     onStatusChanged = onStatusChanged,
+                    onTypeChanged = onTypeChanged,
+                    onAddCategory = onAddCategory,
                     onDeleteExpense = { exp ->
                         onDeleteExpense(exp)
                         if (navigator.canNavigateBack()) {

@@ -25,6 +25,12 @@ interface ExpenseDao {
     @Query("DELETE FROM expenses WHERE smsRawContent IN (:rawContents)")
     suspend fun deleteByRawContents(rawContents: List<String>): Int
 
+    @Query("UPDATE expenses SET categoryId = :categoryId WHERE LOWER(TRIM(merchantName)) = LOWER(TRIM(:merchantName))")
+    suspend fun updateCategoryForMerchant(merchantName: String, categoryId: Int?): Int
+
+    @Query("UPDATE expenses SET tag = :tag WHERE LOWER(TRIM(merchantName)) = LOWER(TRIM(:merchantName))")
+    suspend fun updateTagForMerchant(merchantName: String, tag: String?): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertExpense(expense: Expense): Long
 

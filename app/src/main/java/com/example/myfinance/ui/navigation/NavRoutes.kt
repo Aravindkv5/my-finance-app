@@ -13,5 +13,8 @@ sealed interface NavRoute : NavKey {
     data object Transactions : NavRoute
 
     @Serializable
+    data object Insights : NavRoute
+
+    @Serializable
     data class TransactionDetail(val expenseId: Int) : NavRoute
 }

@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -78,6 +81,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DashboardScreen(
     state: DashboardUiState,
@@ -89,6 +93,7 @@ fun DashboardScreen(
     modifier: Modifier = Modifier,
     onCategoryClick: (Int) -> Unit = {},
     onPaymentModeClick: (String) -> Unit = {},
+    onRefundsClick: () -> Unit = {},
     onShareCsvClick: () -> Unit = {},
     onSaveCsvClick: () -> Unit = {},
     onImportCsvClick: () -> Unit = {},
@@ -117,8 +122,9 @@ fun DashboardScreen(
     val heroSubtitle = when (selectedTimeframe) {
         Timeframe.THIS_MONTH -> "THIS MONTH"
         Timeframe.LAST_3_MONTHS -> "3 MONTHS"
+        Timeframe.LAST_6_MONTHS -> "6 MONTHS"
+        Timeframe.LAST_1_YEAR -> "1 YEAR"
         Timeframe.CUSTOM_MONTH -> customMonthLabel.uppercase(Locale.US)
-        Timeframe.THIS_WEEK -> "THIS WEEK"
         Timeframe.ALL -> "ALL TIME"
     }
 
@@ -144,15 +150,18 @@ fun DashboardScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Dashboard & Analytics",
+                        text = "Dashboard",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1
                     )
                     Text(
-                        text = "Overview of your finances & spending",
+                        text = "Your spending at a glance",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -199,10 +208,11 @@ fun DashboardScreen(
                 items(Timeframe.entries) { timeframe ->
                     val label = when (timeframe) {
                         Timeframe.THIS_MONTH -> "This Month"
-                        Timeframe.LAST_3_MONTHS -> "3 Months"
-                        Timeframe.CUSTOM_MONTH -> if (selectedTimeframe == Timeframe.CUSTOM_MONTH) customMonthLabel else "Pick Month"
-                        Timeframe.THIS_WEEK -> "This Week"
-                        Timeframe.ALL -> "All Time"
+                        Timeframe.LAST_3_MONTHS -> "3M"
+                        Timeframe.LAST_6_MONTHS -> "6M"
+                        Timeframe.LAST_1_YEAR -> "1Y"
+                        Timeframe.ALL -> "All"
+                        Timeframe.CUSTOM_MONTH -> if (selectedTimeframe == Timeframe.CUSTOM_MONTH) customMonthLabel else "Pick"
                     }
                     FilterChip(
                         selected = selectedTimeframe == timeframe,
@@ -266,11 +276,15 @@ fun DashboardScreen(
 
                     if (state.totalRefunds > 0.0 || state.excludedCount > 0) {
                         Spacer(modifier = Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             if (state.totalRefunds > 0.0) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.12f)
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.12f),
+                                    modifier = Modifier.clickable { onRefundsClick() }
                                 ) {
                                     Text(
                                         text = "Refunds deducted: -${currencyFormat.format(state.totalRefunds)}",
@@ -349,6 +363,33 @@ fun DashboardScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Compact Financial Snapshot Row: Income | Investments | Net Balance
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SnapshotStatCard(
+                    label = "Income",
+                    value = currencyFormat.format(state.totalIncome),
+                    color = Color(0xFF2E7D32),
+                    modifier = Modifier.weight(1f)
+                )
+                SnapshotStatCard(
+                    label = "Invested",
+                    value = currencyFormat.format(state.totalInvestments),
+                    color = Color(0xFF5C6BC0),
+                    modifier = Modifier.weight(1f)
+                )
+                SnapshotStatCard(
+                    label = "Balance",
+                    value = currencyFormat.format(state.netBalance),
+                    color = if (state.netBalance >= 0) Color(0xFF0288D1) else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
@@ -443,7 +484,10 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.PieChart,
                                 contentDescription = null,
@@ -452,15 +496,20 @@ fun DashboardScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Payment Mode Distribution",
+                                text = "Payment Mode",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Tap to filter",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
@@ -621,6 +670,41 @@ fun DashboardScreen(
                 onCustomMonthSelected(year, month)
             }
         )
+    }
+}
+
+@Composable
+private fun SnapshotStatCard(
+    label: String,
+    value: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.12f))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = color,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -832,7 +916,25 @@ fun ExpenseItemCard(
     modifier: Modifier = Modifier
 ) {
     val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy • h:mm a", Locale.US) }
-    val isIncome = expense.transactionType == "INCOME"
+    val isIncome = expense.transactionType == Expense.TYPE_INCOME
+    val isInvestment = expense.transactionType == Expense.TYPE_INVESTMENT
+    val isExcluded = expense.status == Expense.STATUS_CANCELLED || expense.status == Expense.STATUS_REFUNDED
+
+    val iconBg = when {
+        isIncome -> Color(0xFFE8F5E9)
+        isInvestment -> Color(0xFFE8EAF6)
+        else -> MaterialTheme.colorScheme.secondaryContainer
+    }
+    val iconTint = when {
+        isIncome -> Color(0xFF2E7D32)
+        isInvestment -> Color(0xFF3949AB)
+        else -> MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    val iconVector = when {
+        isIncome -> Icons.AutoMirrored.Rounded.TrendingUp
+        isInvestment -> Icons.Rounded.Savings
+        else -> Icons.AutoMirrored.Rounded.ReceiptLong
+    }
 
     Card(
         modifier = modifier
@@ -857,14 +959,14 @@ fun ExpenseItemCard(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = if (isIncome) Color(0xFFE8F5E9) else MaterialTheme.colorScheme.secondaryContainer,
+                    color = iconBg,
                     modifier = Modifier.size(44.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (isIncome) Icons.AutoMirrored.Rounded.TrendingUp else Icons.AutoMirrored.Rounded.ReceiptLong,
+                            imageVector = iconVector,
                             contentDescription = null,
-                            tint = if (isIncome) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSecondaryContainer,
+                            tint = iconTint,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -899,11 +1001,22 @@ fun ExpenseItemCard(
 
             Spacer(modifier = Modifier.width(8.dp))
 
+            val amountText = when {
+                isIncome -> "+ ${currencyFormat.format(expense.amount)}"
+                isInvestment -> currencyFormat.format(expense.amount)
+                else -> "- ${currencyFormat.format(expense.amount)}"
+            }
             Text(
-                text = if (isIncome) "+ ${currencyFormat.format(expense.amount)}" else "- ${currencyFormat.format(expense.amount)}",
+                text = amountText,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (isIncome) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error
+                textDecoration = if (isExcluded) androidx.compose.ui.text.style.TextDecoration.LineThrough else androidx.compose.ui.text.style.TextDecoration.None,
+                color = when {
+                    isExcluded -> MaterialTheme.colorScheme.onSurfaceVariant
+                    isIncome -> Color(0xFF2E7D32)
+                    isInvestment -> Color(0xFF5C6BC0)
+                    else -> MaterialTheme.colorScheme.error
+                }
             )
         }
     }

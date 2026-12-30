@@ -645,6 +645,13 @@ object SmsTransactionParser {
                 "pvr", "inox", "amc", "cinema", "movie", "theatre", "theater", "playstation", "steam"
             ) -> "Entertainment"
 
+            wordMatch(
+                lowerMerchant,
+                "zerodha", "groww", "upstox", "kuvera", "angel one", "iccl", "cams", "kfintech",
+                "mutual fund", "sip", "ppf", "nps", "etf", "nse", "bse", "smallcase", "indmoney",
+                "coin", "fixed deposit", "sgb"
+            ) || wordMatch(lowerContent, "mutual fund", "sip", "fixed deposit", "fd booked", "sovereign gold bond") -> "Investment"
+
             else -> null
         }
     }
@@ -663,6 +670,7 @@ object SmsTransactionParser {
             "Shopping" -> 0xFFAB47BC.toInt()
             "Bills & Utilities" -> 0xFFFFA726.toInt()
             "Entertainment" -> 0xFF26A69A.toInt()
+            "Investment" -> 0xFF5C6BC0.toInt()
             "Salary" -> 0xFF4CAF50.toInt()
             "Income", "Refund", "Cashback" -> 0xFF66BB6A.toInt()
             else -> 0xFF78909C.toInt()

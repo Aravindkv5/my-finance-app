@@ -17,14 +17,18 @@ object SmsInboxScanner {
     private const val TAG = "SmsInboxScanner"
 
     /**
-     * Scans the device SMS inbox for past financial transactions, deduplicates against
+     * Scans the device SMS inbox for financial transactions, deduplicates against
      * existing database entries, auto-categorizes them, and batch-inserts new records.
      *
+     * @param sinceTimestamp When > 0, only messages with DATE > sinceTimestamp are queried
+     *                       (incremental sync). Pass 0 to scan the full inbox.
      * @return Number of newly imported transactions, or -1 if READ_SMS permission is missing.
      */
     suspend fun scanInbox(
         context: Context,
         repository: ExpenseRepository,
+        sinceTimestamp: Long = 0L,
+        onLatestTimestamp: ((Long) -> Unit)? = null,
         onProgress: ((scanned: Int, total: Int) -> Unit)? = null
     ): Int = withContext(Dispatchers.IO) {
         val hasPermission = ContextCompat.checkSelfPermission(
@@ -43,23 +47,29 @@ object SmsInboxScanner {
             Telephony.Sms.DATE
         )
 
+        val selection = if (sinceTimestamp > 0L) "${Telephony.Sms.DATE} > ?" else null
+        val selectionArgs = if (sinceTimestamp > 0L) arrayOf(sinceTimestamp.toString()) else null
+
         val categoryCache = mutableMapOf<String, Int>()
         val seenKeys = mutableSetOf<String>()
         val toInsert = mutableListOf<Expense>()
+        var latestTimestamp = sinceTimestamp
 
         try {
             val cursor = context.contentResolver.query(
                 Telephony.Sms.Inbox.CONTENT_URI,
                 projection,
-                null,
-                null,
+                selection,
+                selectionArgs,
                 "${Telephony.Sms.DATE} DESC"
             )
 
             cursor?.use { c ->
                 val total = c.count
                 var scanned = 0
-                onProgress?.invoke(0, total)
+                if (total > 0) {
+                    onProgress?.invoke(0, total)
+                }
 
                 val addressIdx = c.getColumnIndex(Telephony.Sms.ADDRESS)
                 val bodyIdx = c.getColumnIndex(Telephony.Sms.BODY)
@@ -74,6 +84,10 @@ object SmsInboxScanner {
                     val sender = if (addressIdx >= 0) c.getString(addressIdx) else null
                     val body = if (bodyIdx >= 0) c.getString(bodyIdx) else null
                     val timestamp = if (dateIdx >= 0) c.getLong(dateIdx) else 0L
+
+                    if (timestamp > latestTimestamp) {
+                        latestTimestamp = timestamp
+                    }
 
                     if (body.isNullOrBlank() || timestamp <= 0L) continue
 
@@ -125,7 +139,11 @@ object SmsInboxScanner {
                 repository.insertExpenses(toInsert)
             }
 
-            Log.d(TAG, "Past SMS scan complete. Imported ${toInsert.size} new transactions.")
+            if (latestTimestamp > 0L) {
+                onLatestTimestamp?.invoke(latestTimestamp)
+            }
+
+            Log.d(TAG, "SMS scan complete (since=$sinceTimestamp). Imported ${toInsert.size} new transactions.")
             toInsert.size
         } catch (e: SecurityException) {
             Log.e(TAG, "SecurityException reading SMS inbox", e)
