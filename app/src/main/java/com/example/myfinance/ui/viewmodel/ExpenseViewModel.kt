@@ -52,6 +52,7 @@ data class DashboardUiState(
     val totalExpenses: Double = 0.0,
     val totalRefunds: Double = 0.0,
     val grossExpenses: Double = 0.0,
+    val excludedCount: Int = 0,
     val netBalance: Double = 0.0,
     val transactionCount: Int = 0,
     val averageExpense: Double = 0.0,
@@ -267,22 +268,47 @@ class ExpenseViewModel(
         val timeframeExpenses = filterByTimeframe(expenses, timeframe, customYearMonth)
 
         val allIncomeList = timeframeExpenses.filter { it.transactionType == "INCOME" }
-        val expenseList = timeframeExpenses.filter { it.transactionType != "INCOME" }
+        val allExpenseList = timeframeExpenses.filter { it.transactionType != "INCOME" }
         val categoryMap = categories.associateBy { it.id }
 
-        // Separate refunds/reversals from true income so cancelled orders reduce expenses instead of inflating income
-        val refundRegex = Regex("""(?i)\b(refund|refunded|reversal|reversed|cancelled|canceled|chargeback|credited\s+back)\b""")
-        val (refundList, incomeList) = allIncomeList.partition { item ->
-            val catName = item.categoryId?.let { categoryMap[it]?.name }
-            catName.equals("Refund", ignoreCase = true) ||
-                refundRegex.containsMatchIn(item.merchantName.orEmpty()) ||
-                refundRegex.containsMatchIn(item.smsRawContent.orEmpty())
+        // Separate manually marked CANCELLED / REFUNDED expenses so they are preserved for audit
+        // (and never re-imported by SMS scan) without counting toward monthly totals.
+        val (manualExcludedExpenses, completedExpenses) = allExpenseList.partition {
+            it.status == Expense.STATUS_CANCELLED || it.status == Expense.STATUS_REFUNDED
         }
 
-        // Match refunds to cancelled expenses (exact amount first) so net stats, categories, and payment modes stay accurate
-        val matchedExpenseIds = mutableSetOf<Int>()
+        // Separate refund/reversal SMS from true income
+        val refundRegex = Regex("""(?i)\b(refund|refunded|reversal|reversed|cancelled|canceled|chargeback|credited\s+back)\b""")
+        val (refundList, incomeList) = allIncomeList.partition { item ->
+            if (item.status == Expense.STATUS_CANCELLED || item.status == Expense.STATUS_REFUNDED) {
+                false
+            } else {
+                val catName = item.categoryId?.let { categoryMap[it]?.name }
+                catName.equals("Refund", ignoreCase = true) ||
+                    refundRegex.containsMatchIn(item.merchantName.orEmpty()) ||
+                    refundRegex.containsMatchIn(item.smsRawContent.orEmpty())
+            }
+        }
+
+        // Step 1: Pair refund SMS against already manually marked CANCELLED/REFUNDED expenses first
+        // so we NEVER double-deduct a refund SMS that the user already handled manually.
+        val pairedManualIds = mutableSetOf<Int>()
+        val remainingRefunds = mutableListOf<Expense>()
         for (refund in refundList) {
-            val match = expenseList.firstOrNull { exp ->
+            val manualMatch = manualExcludedExpenses.firstOrNull { exp ->
+                exp.id !in pairedManualIds && kotlin.math.abs(exp.amount - refund.amount) < 0.01
+            }
+            if (manualMatch != null) {
+                pairedManualIds.add(manualMatch.id)
+            } else {
+                remainingRefunds.add(refund)
+            }
+        }
+
+        // Step 2: Match remaining refund SMS against active COMPLETED expenses by exact amount
+        val matchedExpenseIds = mutableSetOf<Int>()
+        for (refund in remainingRefunds) {
+            val match = completedExpenses.firstOrNull { exp ->
                 exp.id !in matchedExpenseIds && kotlin.math.abs(exp.amount - refund.amount) < 0.01
             }
             if (match != null) {
@@ -290,11 +316,12 @@ class ExpenseViewModel(
             }
         }
 
-        val activeExpenses = expenseList.filter { it.id !in matchedExpenseIds }
-        val grossExpenses = expenseList.sumOf { it.amount }
-        val totalRefunds = refundList.sumOf { it.amount }
+        val activeExpenses = completedExpenses.filter { it.id !in matchedExpenseIds }
+        val activeIncomeList = incomeList.filter { it.status == Expense.STATUS_COMPLETED }
+        val grossExpenses = completedExpenses.sumOf { it.amount }
+        val totalRefunds = remainingRefunds.sumOf { it.amount }
         val totalExpenses = (grossExpenses - totalRefunds).coerceAtLeast(0.0)
-        val totalIncome = incomeList.sumOf { it.amount }
+        val totalIncome = activeIncomeList.sumOf { it.amount }
         val netBalance = totalIncome - totalExpenses
         val totalSpent = totalExpenses
 
@@ -339,6 +366,7 @@ class ExpenseViewModel(
             totalExpenses = totalExpenses,
             totalRefunds = totalRefunds,
             grossExpenses = grossExpenses,
+            excludedCount = manualExcludedExpenses.size,
             netBalance = netBalance,
             transactionCount = count,
             averageExpense = avg,
@@ -400,6 +428,12 @@ class ExpenseViewModel(
         val cleaned = tag?.trim()?.takeIf { it.isNotBlank() }
         viewModelScope.launch {
             repository.updateExpense(expense.copy(tag = cleaned))
+        }
+    }
+
+    fun updateExpenseStatus(expense: Expense, status: String) {
+        viewModelScope.launch {
+            repository.updateExpense(expense.copy(status = status))
         }
     }
 

@@ -21,10 +21,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -60,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.myfinance.data.Category
 import com.example.myfinance.data.Expense
@@ -78,6 +82,7 @@ fun TransactionDetailPane(
     modifier: Modifier = Modifier,
     availableTags: List<String> = emptyList(),
     onTagChanged: (Expense, String?) -> Unit = { _, _ -> },
+    onStatusChanged: (Expense, String) -> Unit = { _, _ -> },
     onBack: (() -> Unit)? = null
 ) {
     if (expense == null) {
@@ -188,11 +193,17 @@ fun TransactionDetailPane(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
+                val isExcluded = expense.status == Expense.STATUS_CANCELLED || expense.status == Expense.STATUS_REFUNDED
                 Text(
                     text = if (isIncome) "+ ${currencyFormat.format(expense.amount)}" else "- ${currencyFormat.format(expense.amount)}",
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.ExtraBold,
-                    color = if (isIncome) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error,
+                    textDecoration = if (isExcluded) TextDecoration.LineThrough else TextDecoration.None,
+                    color = when {
+                        isExcluded -> MaterialTheme.colorScheme.onSurfaceVariant
+                        isIncome -> Color(0xFF2E7D32)
+                        else -> MaterialTheme.colorScheme.error
+                    },
                     textAlign = TextAlign.Center
                 )
 
@@ -215,6 +226,21 @@ fun TransactionDetailPane(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
+                    }
+
+                    if (isExcluded) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = expense.status.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
 
@@ -364,6 +390,55 @@ fun TransactionDetailPane(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Add Tag", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        // Transaction Status Card (Completed / Cancelled / Refunded)
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Transaction Status",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Mark as Cancelled or Refunded to exclude it from totals while keeping the record (so SMS scan won't re-add it).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        Triple(Expense.STATUS_COMPLETED, "Active", Icons.Rounded.CheckCircle),
+                        Triple(Expense.STATUS_CANCELLED, "Cancelled", Icons.Rounded.Block),
+                        Triple(Expense.STATUS_REFUNDED, "Refunded", Icons.Rounded.Replay)
+                    ).forEach { (statusKey, label, icon) ->
+                        val selected = expense.status == statusKey
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onStatusChanged(expense, statusKey) },
+                            label = { Text(label) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }

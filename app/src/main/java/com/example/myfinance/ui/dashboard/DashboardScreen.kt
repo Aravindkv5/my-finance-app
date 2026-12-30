@@ -264,19 +264,37 @@ fun DashboardScreen(
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
 
-                    if (state.totalRefunds > 0.0) {
+                    if (state.totalRefunds > 0.0 || state.excludedCount > 0) {
                         Spacer(modifier = Modifier.height(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.12f)
-                        ) {
-                            Text(
-                                text = "Refunds deducted: -${currencyFormat.format(state.totalRefunds)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (state.totalRefunds > 0.0) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = "Refunds deducted: -${currencyFormat.format(state.totalRefunds)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            if (state.excludedCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = "${state.excludedCount} cancelled/refunded excluded",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
                     }
 

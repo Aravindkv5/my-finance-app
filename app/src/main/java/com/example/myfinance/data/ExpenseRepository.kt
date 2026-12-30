@@ -57,12 +57,15 @@ class ExpenseRepository(
             Category(id = 5, name = "Entertainment", color = 0xFF26A69A.toInt()),
             Category(id = 6, name = "General", color = 0xFF78909C.toInt()),
             Category(id = 7, name = "Salary", color = 0xFF4CAF50.toInt()),
-            Category(id = 8, name = "Income", color = 0xFF66BB6A.toInt())
+            Category(id = 8, name = "Income", color = 0xFF66BB6A.toInt()),
+            Category(id = 9, name = "Refund", color = 0xFF26C6DA.toInt()),
+            Category(id = 10, name = "Cashback", color = 0xFF81C784.toInt())
         )
 
         for (cat in defaultCategories) {
-            val existing = categoryDao.getCategoryById(cat.id)
-            if (existing == null) {
+            val existingById = categoryDao.getCategoryById(cat.id)
+            val existingByName = categoryDao.getCategoryByName(cat.name)
+            if (existingById == null && existingByName == null) {
                 categoryDao.insertCategory(cat)
             }
         }

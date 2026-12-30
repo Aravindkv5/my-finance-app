@@ -205,6 +205,9 @@ fun MainAdaptiveApp(
                                 onTagChanged = { expense, tag ->
                                     viewModel.updateExpenseTag(expense, tag)
                                 },
+                                onStatusChanged = { expense, status ->
+                                    viewModel.updateExpenseStatus(expense, status)
+                                },
                                 onDeleteExpense = { expense ->
                                     viewModel.deleteExpense(expense)
                                 },
@@ -230,6 +233,9 @@ fun MainAdaptiveApp(
                                 availableTags = allTags,
                                 onTagChanged = { exp, tag ->
                                     viewModel.updateExpenseTag(exp, tag)
+                                },
+                                onStatusChanged = { exp, status ->
+                                    viewModel.updateExpenseStatus(exp, status)
                                 },
                                 onDeleteExpense = { exp ->
                                     viewModel.deleteExpense(exp)
@@ -297,6 +303,7 @@ fun AdaptiveTransactionsScreen(
     availableTags: List<String> = emptyList(),
     onTagSelected: (String?) -> Unit = {},
     onTagChanged: (Expense, String?) -> Unit = { _, _ -> },
+    onStatusChanged: (Expense, String) -> Unit = { _, _ -> },
     onShareCsvClick: () -> Unit = {},
     onSaveCsvClick: () -> Unit = {},
     onImportCsvClick: () -> Unit = {},
@@ -355,6 +362,7 @@ fun AdaptiveTransactionsScreen(
                     onCategoryChanged = onCategoryChanged,
                     availableTags = availableTags,
                     onTagChanged = onTagChanged,
+                    onStatusChanged = onStatusChanged,
                     onDeleteExpense = { exp ->
                         onDeleteExpense(exp)
                         if (navigator.canNavigateBack()) {

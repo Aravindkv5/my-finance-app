@@ -613,4 +613,84 @@ class ExpenseViewModelTest {
 
         collectJob.cancel()
     }
+
+    @Test
+    fun testManualCancelledAndRefundedStatusPreventsDoubleDeductionAndSeedsRefundCategory() = runTest {
+        val fakeExpenseDao = FakeExpenseDao()
+        val fakeCategoryDao = FakeCategoryDao()
+        val repository = ExpenseRepository(fakeExpenseDao, fakeCategoryDao)
+
+        // Default categories must include Refund & Cashback
+        repository.seedSampleDataIfEmpty()
+        val categoryNames = fakeCategoryDao.categoriesFlow.value.map { it.name }
+        assertEquals(true, categoryNames.contains("Refund"))
+        assertEquals(true, categoryNames.contains("Cashback"))
+
+        val now = System.currentTimeMillis()
+        val manuallyRefunded = Expense(
+            id = 1,
+            amount = 46110.0,
+            date = now,
+            account = "7597",
+            merchantName = "Flipkart Payments",
+            categoryId = 3,
+            paymentMode = "CARD",
+            transactionType = "EXPENSE",
+            status = Expense.STATUS_REFUNDED
+        )
+        val manuallyCancelled = Expense(
+            id = 2,
+            amount = 2000.0,
+            date = now,
+            account = "XX717",
+            merchantName = "Swiggy",
+            categoryId = 1,
+            paymentMode = "UPI",
+            transactionType = "EXPENSE",
+            status = Expense.STATUS_CANCELLED
+        )
+        // Refund SMS later arrives for the manually marked Rs 46110 Flipkart order — must NOT double-deduct from Amazon!
+        val lateRefundSms = Expense(
+            id = 3,
+            amount = 46110.0,
+            date = now + 86_400_000L,
+            account = "7597",
+            merchantName = "Refund",
+            categoryId = 9,
+            paymentMode = "CARD",
+            transactionType = "INCOME",
+            smsRawContent = "Refund of Rs.46110.00 credited to your card 7597."
+        )
+        val realOrder = Expense(
+            id = 4,
+            amount = 1500.0,
+            date = now,
+            account = "XXXX2865",
+            merchantName = "Amazon",
+            categoryId = 3,
+            paymentMode = "CARD",
+            transactionType = "EXPENSE"
+        )
+        fakeExpenseDao.expensesFlow.value = listOf(manuallyRefunded, manuallyCancelled, lateRefundSms, realOrder)
+
+        val viewModel = ExpenseViewModel(repository)
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.dashboardUiState.collect {}
+        }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.dashboardUiState.value
+        assertEquals(2, state.excludedCount)
+        assertEquals(1500.0, state.totalExpenses, 0.01)
+        assertEquals(0.0, state.totalRefunds, 0.01) // paired against manual REFUNDED row, no double-deduction
+        assertEquals(1500.0, state.highestExpense?.amount ?: 0.0, 0.01)
+
+        // Toggle realOrder to CANCELLED via ViewModel
+        viewModel.updateExpenseStatus(realOrder, Expense.STATUS_CANCELLED)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(3, viewModel.dashboardUiState.value.excludedCount)
+        assertEquals(0.0, viewModel.dashboardUiState.value.totalExpenses, 0.01)
+
+        collectJob.cancel()
+    }
 }

@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.myfinance.data.Category
@@ -495,6 +496,21 @@ fun TransactionRowCard(
                             }
                         }
 
+                        if (expense.status == Expense.STATUS_CANCELLED || expense.status == Expense.STATUS_REFUNDED) {
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = expense.status.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
                         if (isIncome) {
                             Surface(
                                 shape = RoundedCornerShape(4.dp),
@@ -525,11 +541,17 @@ fun TransactionRowCard(
 
             Spacer(modifier = Modifier.width(8.dp))
 
+            val isExcluded = expense.status == Expense.STATUS_CANCELLED || expense.status == Expense.STATUS_REFUNDED
             Text(
                 text = if (isIncome) "+ ${currencyFormat.format(expense.amount)}" else "- ${currencyFormat.format(expense.amount)}",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (isIncome) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error
+                textDecoration = if (isExcluded) TextDecoration.LineThrough else TextDecoration.None,
+                color = when {
+                    isExcluded -> MaterialTheme.colorScheme.onSurfaceVariant
+                    isIncome -> Color(0xFF2E7D32)
+                    else -> MaterialTheme.colorScheme.error
+                }
             )
         }
     }

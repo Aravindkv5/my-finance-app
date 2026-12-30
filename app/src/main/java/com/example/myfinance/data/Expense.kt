@@ -29,5 +29,12 @@ data class Expense(
     @ColumnInfo(name = "paymentMode", defaultValue = "'CARD'") val paymentMode: String = "CARD",
     @ColumnInfo(name = "transactionType", defaultValue = "'EXPENSE'") val transactionType: String = "EXPENSE",
     @ColumnInfo(name = "smsSender") val smsSender: String? = null,
-    @ColumnInfo(name = "tag") val tag: String? = null
-)
+    @ColumnInfo(name = "tag") val tag: String? = null,
+    @ColumnInfo(name = "status", defaultValue = "'COMPLETED'") val status: String = STATUS_COMPLETED
+) {
+    companion object {
+        const val STATUS_COMPLETED = "COMPLETED"
+        const val STATUS_CANCELLED = "CANCELLED"
+        const val STATUS_REFUNDED = "REFUNDED"
+    }
+}
