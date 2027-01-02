@@ -81,6 +81,66 @@ class ExpenseViewModelTest {
             return count
         }
 
+        override suspend fun countOtherByMerchant(merchantName: String, excludeId: Int): Int {
+            val target = merchantName.trim().lowercase()
+            return expensesFlow.value.count {
+                it.id != excludeId && it.merchantName?.trim()?.lowercase() == target
+            }
+        }
+
+        override suspend fun renameTagEverywhere(oldTag: String, newTag: String?): Int {
+            var count = 0
+            val target = oldTag.trim().lowercase()
+            expensesFlow.value = expensesFlow.value.map { exp ->
+                if (exp.tag?.trim()?.lowercase() == target) {
+                    count++
+                    exp.copy(tag = newTag)
+                } else {
+                    exp
+                }
+            }
+            return count
+        }
+
+        override suspend fun updateMerchantNameForAll(oldMerchant: String, newMerchant: String): Int {
+            var count = 0
+            val target = oldMerchant.trim().lowercase()
+            expensesFlow.value = expensesFlow.value.map { exp ->
+                if (exp.merchantName?.trim()?.lowercase() == target) {
+                    count++
+                    exp.copy(merchantName = newMerchant)
+                } else {
+                    exp
+                }
+            }
+            return count
+        }
+
+        override suspend fun updateTypeForMerchant(merchantName: String, transactionType: String): Int {
+            var count = 0
+            val target = merchantName.trim().lowercase()
+            expensesFlow.value = expensesFlow.value.map { exp ->
+                if (exp.merchantName?.trim()?.lowercase() == target) {
+                    count++
+                    exp.copy(transactionType = transactionType)
+                } else {
+                    exp
+                }
+            }
+            return count
+        }
+
+        override suspend fun getLatestRuleExampleForMerchant(merchantName: String): Expense? {
+            val target = merchantName.trim().lowercase()
+            return expensesFlow.value
+                .filter {
+                    it.merchantName?.trim()?.lowercase() == target &&
+                        it.status == Expense.STATUS_COMPLETED &&
+                        (it.categoryId != null || it.tag != null || it.transactionType != Expense.TYPE_EXPENSE)
+                }
+                .maxByOrNull { it.date }
+        }
+
         override suspend fun insertExpense(expense: Expense): Long {
             val list = expensesFlow.value.toMutableList()
             val newExpense = if (expense.id == 0) expense.copy(id = list.size + 1) else expense
@@ -168,7 +228,7 @@ class ExpenseViewModelTest {
         val expense3 = Expense(3, 15.0, now, "Cash", "McDonalds", categoryId = 1, transactionType = "EXPENSE")
         fakeExpenseDao.expensesFlow.value = listOf(expense1, expense2, expense3)
 
-        val viewModel = ExpenseViewModel(repository)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
 
         val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.dashboardUiState.collect {}
@@ -205,7 +265,7 @@ class ExpenseViewModelTest {
         val billExpense = Expense(3, 1500.0, now, "UPI", "Electric Bill", transactionType = "EXPENSE")
         fakeExpenseDao.expensesFlow.value = listOf(salaryIncome, groceryExpense, billExpense)
 
-        val viewModel = ExpenseViewModel(repository)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
 
         val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.dashboardUiState.collect {}
@@ -232,7 +292,7 @@ class ExpenseViewModelTest {
         val expense2 = Expense(2, 200.0, now, "ICICI", "Flipkart", paymentMode = "CARD")
         fakeExpenseDao.expensesFlow.value = listOf(expense1, expense2)
 
-        val viewModel = ExpenseViewModel(repository)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
 
         val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.filteredExpenses.collect {}
@@ -267,7 +327,7 @@ class ExpenseViewModelTest {
         val expense3 = Expense(3, 50.0, now, "Wallet", "Tea", paymentMode = "CASH")
         fakeExpenseDao.expensesFlow.value = listOf(expense1, expense2, expense3)
 
-        val viewModel = ExpenseViewModel(repository)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
 
         val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.dashboardUiState.collect {}
@@ -299,7 +359,7 @@ class ExpenseViewModelTest {
         val expense2 = Expense(102, 20.0, now, "MC-5678", "Uber")
         fakeExpenseDao.expensesFlow.value = listOf(expense1, expense2)
 
-        val viewModel = ExpenseViewModel(repository)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
 
         val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.filteredExpenses.collect {}
@@ -342,7 +402,7 @@ class ExpenseViewModelTest {
         )
         fakeExpenseDao.expensesFlow.value = listOf(legacyDummy, realExpense)
 
-        val viewModel = ExpenseViewModel(repository)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
         val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.allExpenses.collect {}
         }
@@ -375,7 +435,7 @@ class ExpenseViewModelTest {
         val fourMonthsAgoExp = Expense(3, 300.0, dateOf(4), "HDFC", "Four Months Ago")
         fakeExpenseDao.expensesFlow.value = listOf(thisMonthExp, twoMonthsAgoExp, fourMonthsAgoExp)
 
-        val viewModel = ExpenseViewModel(repository)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
         val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.filteredExpenses.collect {}
         }
@@ -520,7 +580,7 @@ class ExpenseViewModelTest {
         val salaryIncome = Expense(3, 50000.0, now, "XX1234", "Salary", paymentMode = "CARD", transactionType = "INCOME")
         fakeExpenseDao.expensesFlow.value = listOf(workExpense, tripExpense, salaryIncome)
 
-        val viewModel = ExpenseViewModel(repository)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
         val job1 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.filteredExpenses.collect {} }
         val job2 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.allTags.collect {} }
         val job3 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.dashboardUiState.collect {} }
@@ -617,7 +677,7 @@ class ExpenseViewModelTest {
 
         fakeExpenseDao.expensesFlow.value = listOf(cancelledFlipkart, flipkartRefund, realOrder, salary)
 
-        val viewModel = ExpenseViewModel(repository)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
         val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.dashboardUiState.collect {}
         }
@@ -701,7 +761,7 @@ class ExpenseViewModelTest {
         )
         fakeExpenseDao.expensesFlow.value = listOf(manuallyRefunded, manuallyCancelled, lateRefundSms, realOrder)
 
-        val viewModel = ExpenseViewModel(repository)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
         val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.dashboardUiState.collect {}
         }
@@ -734,7 +794,7 @@ class ExpenseViewModelTest {
         val uncategorized2 = Expense(3, 450.0, now, "XX1234", "Corner Shop", categoryId = null)
         fakeExpenseDao.expensesFlow.value = listOf(categorized, uncategorized1, uncategorized2)
 
-        val viewModel = ExpenseViewModel(repository)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
         val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.filteredExpenses.collect {}
         }
@@ -782,7 +842,7 @@ class ExpenseViewModelTest {
             Expense(6, 10000.0, monthsAgo(0), "XX717", "Nifty 50 SIP", categoryId = 11, transactionType = Expense.TYPE_INVESTMENT, tag = "Wealth")
         )
 
-        val viewModel = ExpenseViewModel(repository)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
         val j1 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.dashboardUiState.collect {} }
         val j2 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.categoryPeriodSummaries.collect {} }
         val j3 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.tagPeriodSummaries.collect {} }
@@ -831,7 +891,7 @@ class ExpenseViewModelTest {
         val salaryItem = Expense(5, 60000.0, now, "XX717", "Acme Salary", categoryId = salaryCat.id, transactionType = Expense.TYPE_INCOME)
         fakeExpenseDao.expensesFlow.value = listOf(z1, z2, other, refundItem, salaryItem)
 
-        val viewModel = ExpenseViewModel(repository)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
         val j1 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.categoryPeriodSummaries.collect {} }
         val j2 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.allExpenses.collect {} }
         val j3 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.allCategories.collect {} }
@@ -873,5 +933,196 @@ class ExpenseViewModelTest {
         assertEquals(1, fakeCategoryDao.categoriesFlow.value.count { it.name.equals("Health", ignoreCase = true) })
 
         j1.cancel(); j2.cancel(); j3.cancel()
+    }
+
+    @Test
+    fun testNotesSearchSingleVsBulkUpdateAndTodayTimeline() = runTest {
+        val fakeExpenseDao = FakeExpenseDao()
+        val fakeCategoryDao = FakeCategoryDao()
+        val repository = ExpenseRepository(fakeExpenseDao, fakeCategoryDao)
+
+        val now = System.currentTimeMillis()
+        val yesterday = now - 2 * 86_400_000L
+
+        val todayItem = Expense(1, 250.0, now, "XX717", "Cafe", transactionType = Expense.TYPE_EXPENSE)
+        val todayItem2 = Expense(2, 100.0, now, "XX717", "Cafe", transactionType = Expense.TYPE_EXPENSE)
+        val oldItem = Expense(3, 900.0, yesterday, "XX717", "Old Store", transactionType = Expense.TYPE_EXPENSE)
+        fakeExpenseDao.expensesFlow.value = listOf(todayItem, todayItem2, oldItem)
+
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
+        val j1 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.dashboardUiState.collect {} }
+        val j2 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.allExpenses.collect {} }
+        val j3 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.filteredExpenses.collect {} }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Today timeline contains ONLY today's 2 transactions and totals 350.0
+        val dash = viewModel.dashboardUiState.value
+        assertEquals(2, dash.todayExpenses.size)
+        assertEquals(350.0, dash.todayTotalSpent, 0.01)
+
+        // countOtherTransactionsForMerchant accurately detects 1 other "Cafe" row
+        assertEquals(1, viewModel.countOtherTransactionsForMerchant(todayItem))
+
+        // Selective single-row tag update leaves the second "Cafe" row untouched
+        viewModel.updateExpenseTag(todayItem, "Client", applyToMatchingMerchant = false)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("Client", fakeExpenseDao.expensesFlow.value.first { it.id == 1 }.tag)
+        assertEquals(null, fakeExpenseDao.expensesFlow.value.first { it.id == 2 }.tag)
+
+        // Notes update + search matching notes
+        viewModel.updateExpenseNotes(todayItem, "Lunch with Alex")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("Lunch with Alex", fakeExpenseDao.expensesFlow.value.first { it.id == 1 }.notes)
+
+        viewModel.updateSearchQuery("Alex")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(1), viewModel.filteredExpenses.value.map { it.id })
+
+        j1.cancel(); j2.cancel(); j3.cancel()
+    }
+
+    @Test
+    fun testV3FeaturesSortRenameTagMerchantCategoryAndSettings() = runTest {
+        val fakeExpenseDao = FakeExpenseDao()
+        val fakeCategoryDao = FakeCategoryDao()
+        val repository = ExpenseRepository(fakeExpenseDao, fakeCategoryDao)
+
+        val now = System.currentTimeMillis()
+        val veetables = Category(20, "Veetables", 0xFF66BB6A.toInt())
+        fakeCategoryDao.categoriesFlow.value = listOf(veetables)
+
+        val e1 = Expense(1, 200.0, now - 1000L, "XX717", "Local Vegg", categoryId = 20, tag = "Grocerys")
+        val e2 = Expense(2, 800.0, now, "XX717", "local vegg", categoryId = 20, tag = "grocerys")
+        val e3 = Expense(3, 50.0, now - 2000L, "XX717", "Tea", categoryId = null, tag = "Daily")
+        fakeExpenseDao.expensesFlow.value = listOf(e1, e2, e3)
+
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
+        val j1 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.filteredExpenses.collect {} }
+        val j2 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.allExpenses.collect {} }
+        val j3 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.allCategories.collect {} }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Sort order toggle
+        viewModel.setSortOrder(com.example.myfinance.util.SortOrder.HIGHEST)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(2, 1, 3), viewModel.filteredExpenses.value.map { it.id })
+
+        viewModel.setSortOrder(com.example.myfinance.util.SortOrder.LOWEST)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(3, 1, 2), viewModel.filteredExpenses.value.map { it.id })
+
+        // Rename category (fix typo)
+        viewModel.updateCategory(veetables.copy(name = "Vegetables"))
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("Vegetables", fakeCategoryDao.categoriesFlow.value.first { it.id == 20 }.name)
+
+        // Rename/merge tag everywhere
+        viewModel.renameOrMergeTag("Grocerys", "Groceries")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("Groceries", fakeExpenseDao.expensesFlow.value.first { it.id == 1 }.tag)
+        assertEquals("Groceries", fakeExpenseDao.expensesFlow.value.first { it.id == 2 }.tag)
+        assertEquals("Daily", fakeExpenseDao.expensesFlow.value.first { it.id == 3 }.tag)
+
+        // Bulk rename merchant name
+        viewModel.updateExpenseMerchant(e1, "Fresh Veggie Mart", applyToMatchingMerchant = true)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("Fresh Veggie Mart", fakeExpenseDao.expensesFlow.value.first { it.id == 1 }.merchantName)
+        assertEquals("Fresh Veggie Mart", fakeExpenseDao.expensesFlow.value.first { it.id == 2 }.merchantName)
+
+        // Single-row merchant rename leaves other row untouched
+        viewModel.updateExpenseMerchant(
+            fakeExpenseDao.expensesFlow.value.first { it.id == 1 },
+            "Corner Stall",
+            applyToMatchingMerchant = false
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("Corner Stall", fakeExpenseDao.expensesFlow.value.first { it.id == 1 }.merchantName)
+        assertEquals("Fresh Veggie Mart", fakeExpenseDao.expensesFlow.value.first { it.id == 2 }.merchantName)
+
+        // Budget & App Lock settings state
+        viewModel.setMonthlyBudget(45000.0)
+        assertEquals(45000.0, viewModel.monthlyBudget.value, 0.01)
+        viewModel.setAppLockEnabled(false)
+        assertEquals(false, viewModel.isAppLockEnabled.value)
+
+        // Delete category clears filter if selected
+        viewModel.selectCategoryFilter(20)
+        viewModel.deleteCategory(veetables)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(null, viewModel.selectedCategoryFilter.value)
+        assertEquals(true, fakeCategoryDao.categoriesFlow.value.none { it.id == 20 })
+
+        j1.cancel(); j2.cancel(); j3.cancel()
+    }
+
+    @Test
+    fun testLearnedMerchantDefaultsInheritTypeCategoryTagAndSurviveReparse() = runTest {
+        val fakeExpenseDao = FakeExpenseDao()
+        val fakeCategoryDao = FakeCategoryDao()
+        val repository = ExpenseRepository(fakeExpenseDao, fakeCategoryDao)
+
+        val investCat = Category(11, "Investment", 0xFF5C6BC0.toInt())
+        fakeCategoryDao.categoriesFlow.value = listOf(investCat)
+
+        val yesterday = System.currentTimeMillis() - 86_400_000L
+        val existingZarivault = Expense(
+            id = 1,
+            amount = 51.0,
+            date = yesterday,
+            account = "XX717",
+            merchantName = "Zarivault",
+            categoryId = 11,
+            paymentMode = "UPI",
+            transactionType = Expense.TYPE_INVESTMENT,
+            tag = "DigiGold",
+            smsRawContent = "ICICI Bank Acct XX717 debited for Rs 51.00 on 01-Jan-27; Zarivault credited. UPI:111111111111."
+        )
+        fakeExpenseDao.expensesFlow.value = listOf(existingZarivault)
+
+        // 1. Reparse on next app launch MUST preserve user-chosen INVESTMENT, categoryId=11, and tag="DigiGold"
+        repository.reparseExistingSmsTransactions()
+        val afterReparse = fakeExpenseDao.expensesFlow.value.first { it.id == 1 }
+        assertEquals(Expense.TYPE_INVESTMENT, afterReparse.transactionType)
+        assertEquals(11, afterReparse.categoryId)
+        assertEquals("DigiGold", afterReparse.tag)
+
+        // 2. A brand-new incoming SMS for "Zarivault" MUST automatically inherit INVESTMENT, categoryId=11, and "DigiGold"
+        val incomingRaw = Expense(
+            amount = 51.0,
+            date = System.currentTimeMillis(),
+            account = "XX717",
+            merchantName = "zarivault",
+            paymentMode = "UPI",
+            transactionType = Expense.TYPE_EXPENSE,
+            smsRawContent = "ICICI Bank Acct XX717 debited for Rs 51.00 on 02-Jan-27; zarivault credited. UPI:222222222222."
+        )
+        val enriched = repository.applyLearnedMerchantDefaults(incomingRaw, autoCategoryId = null)
+        assertEquals(Expense.TYPE_INVESTMENT, enriched.transactionType)
+        assertEquals(11, enriched.categoryId)
+        assertEquals("DigiGold", enriched.tag)
+
+        // 3. A genuine Refund credit SMS MUST NOT be turned into INVESTMENT by a merchant rule
+        val refundSms = Expense(
+            amount = 51.0,
+            date = System.currentTimeMillis() + 1000L,
+            account = "XX717",
+            merchantName = "Zarivault",
+            paymentMode = "UPI",
+            transactionType = Expense.TYPE_INCOME,
+            smsRawContent = "Refund of Rs 51.00 credited back from Zarivault."
+        )
+        val enrichedRefund = repository.applyLearnedMerchantDefaults(refundSms, autoCategoryId = 9)
+        assertEquals(Expense.TYPE_INCOME, enrichedRefund.transactionType)
+        assertEquals(9, enrichedRefund.categoryId)
+        assertEquals(null, enrichedRefund.tag)
+
+        // 4. Bulk type update updates all matching rows
+        val secondRow = enriched.copy(id = 2, transactionType = Expense.TYPE_EXPENSE)
+        fakeExpenseDao.expensesFlow.value = listOf(existingZarivault, secondRow)
+        val viewModel = ExpenseViewModel(repository, ioDispatcher = testDispatcher, computeDispatcher = testDispatcher)
+        viewModel.updateExpenseType(existingZarivault, Expense.TYPE_TRANSFER, applyToMatchingMerchant = true)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(Expense.TYPE_TRANSFER, fakeExpenseDao.expensesFlow.value.first { it.id == 1 }.transactionType)
+        assertEquals(Expense.TYPE_TRANSFER, fakeExpenseDao.expensesFlow.value.first { it.id == 2 }.transactionType)
     }
 }

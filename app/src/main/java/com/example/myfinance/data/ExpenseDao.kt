@@ -31,6 +31,21 @@ interface ExpenseDao {
     @Query("UPDATE expenses SET tag = :tag WHERE LOWER(TRIM(merchantName)) = LOWER(TRIM(:merchantName))")
     suspend fun updateTagForMerchant(merchantName: String, tag: String?): Int
 
+    @Query("SELECT COUNT(*) FROM expenses WHERE LOWER(TRIM(merchantName)) = LOWER(TRIM(:merchantName)) AND id != :excludeId")
+    suspend fun countOtherByMerchant(merchantName: String, excludeId: Int): Int
+
+    @Query("UPDATE expenses SET tag = :newTag WHERE LOWER(TRIM(tag)) = LOWER(TRIM(:oldTag))")
+    suspend fun renameTagEverywhere(oldTag: String, newTag: String?): Int
+
+    @Query("UPDATE expenses SET merchantName = :newMerchant WHERE LOWER(TRIM(merchantName)) = LOWER(TRIM(:oldMerchant))")
+    suspend fun updateMerchantNameForAll(oldMerchant: String, newMerchant: String): Int
+
+    @Query("UPDATE expenses SET transactionType = :transactionType WHERE LOWER(TRIM(merchantName)) = LOWER(TRIM(:merchantName))")
+    suspend fun updateTypeForMerchant(merchantName: String, transactionType: String): Int
+
+    @Query("SELECT * FROM expenses WHERE LOWER(TRIM(merchantName)) = LOWER(TRIM(:merchantName)) AND status = 'COMPLETED' AND (categoryId IS NOT NULL OR tag IS NOT NULL OR transactionType != 'EXPENSE') ORDER BY date DESC LIMIT 1")
+    suspend fun getLatestRuleExampleForMerchant(merchantName: String): Expense?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertExpense(expense: Expense): Long
 

@@ -84,4 +84,69 @@ class ExpenseImporterTest {
         assertEquals("Acme Corp", rec2.merchantName)
         assertEquals("INCOME", rec2.transactionType)
     }
+
+    @Test
+    fun testRoundTripWithTagStatusNotesAndInvestment() {
+        val categories = listOf(
+            Category(id = 11, name = "Investment", color = 0xFF5C6BC0.toInt())
+        )
+        val original = listOf(
+            Expense(
+                id = 7,
+                amount = 15000.0,
+                date = 1700000000000L,
+                account = "HDFC",
+                merchantName = "Zerodha SIP",
+                categoryId = 11,
+                smsRawContent = "Debited Rs 15000 for Zerodha",
+                paymentMode = "UPI",
+                transactionType = Expense.TYPE_INVESTMENT,
+                tag = "LongTerm",
+                status = Expense.STATUS_COMPLETED,
+                notes = "Nifty 50, monthly"
+            ),
+            Expense(
+                id = 8,
+                amount = 999.0,
+                date = 1700005000000L,
+                account = "Axis",
+                merchantName = "Amazon",
+                categoryId = null,
+                smsRawContent = null,
+                paymentMode = "CARD",
+                transactionType = Expense.TYPE_EXPENSE,
+                tag = null,
+                status = Expense.STATUS_REFUNDED,
+                notes = "Order cancelled"
+            )
+        )
+
+        val csv = ExpenseExporter.generateCsv(original, categories)
+        val imported = ExpenseImporter.parseCsvContent(csv)
+
+        assertEquals(2, imported.size)
+        assertEquals("INVESTMENT", imported[0].transactionType)
+        assertEquals("LongTerm", imported[0].tag)
+        assertEquals("COMPLETED", imported[0].status)
+        assertEquals("Nifty 50, monthly", imported[0].notes)
+
+        assertEquals("EXPENSE", imported[1].transactionType)
+        assertEquals(null, imported[1].tag)
+        assertEquals("REFUNDED", imported[1].status)
+        assertEquals("Order cancelled", imported[1].notes)
+    }
+
+    @Test
+    fun testLegacyCsvWithoutOptionalColumnsDefaultsSafely() {
+        val csv = """
+            ID,Date,Merchant,Amount,Category,Account,Payment Mode,Transaction Type,Raw SMS
+            1,2023-11-15 10:00:00,Swiggy,320.00,Food,ICICI,UPI,EXPENSE,"Paid 320"
+        """.trimIndent()
+
+        val imported = ExpenseImporter.parseCsvContent(csv)
+        assertEquals(1, imported.size)
+        assertEquals(null, imported[0].tag)
+        assertEquals("COMPLETED", imported[0].status)
+        assertEquals(null, imported[0].notes)
+    }
 }

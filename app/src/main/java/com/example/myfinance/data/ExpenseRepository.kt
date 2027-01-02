@@ -51,6 +51,62 @@ class ExpenseRepository(
         return expenseDao.updateTagForMerchant(merchantName, tag)
     }
 
+    suspend fun countOtherByMerchant(merchantName: String, excludeId: Int): Int {
+        return expenseDao.countOtherByMerchant(merchantName, excludeId)
+    }
+
+    suspend fun renameTagEverywhere(oldTag: String, newTag: String?): Int {
+        return expenseDao.renameTagEverywhere(oldTag, newTag)
+    }
+
+    suspend fun updateMerchantNameForAll(oldMerchant: String, newMerchant: String): Int {
+        return expenseDao.updateMerchantNameForAll(oldMerchant, newMerchant)
+    }
+
+    suspend fun updateTypeForMerchant(merchantName: String, transactionType: String): Int {
+        return expenseDao.updateTypeForMerchant(merchantName, transactionType)
+    }
+
+    /**
+     * Automatically inherits the user's preferred transactionType, categoryId, and tag from
+     * their most recent completed transaction for the same merchant (e.g., Zarivault ->
+     * INVESTMENT / Investment / DigiGold). Genuine Refund/Salary/Cashback credits are skipped
+     * so they are never accidentally turned back into expenses.
+     */
+    suspend fun applyLearnedMerchantDefaults(parsed: Expense, autoCategoryId: Int?): Expense {
+        val merchant = parsed.merchantName?.trim() ?: return parsed.copy(categoryId = autoCategoryId)
+        if (merchant.isBlank() || SmsTransactionParser.isGenericMerchant(merchant)) {
+            return parsed.copy(categoryId = autoCategoryId)
+        }
+        val autoCatName = SmsTransactionParser.autoCategorizeName(
+            merchant = merchant,
+            smsContent = parsed.smsRawContent,
+            transactionType = parsed.transactionType
+        )
+        val isSpecialIncomeCredit = parsed.transactionType == Expense.TYPE_INCOME &&
+            autoCatName in setOf("Refund", "Salary", "Cashback")
+        if (isSpecialIncomeCredit) {
+            return parsed.copy(categoryId = autoCategoryId)
+        }
+
+        val previous = expenseDao.getLatestRuleExampleForMerchant(merchant)
+            ?: return parsed.copy(categoryId = autoCategoryId)
+
+        return parsed.copy(
+            transactionType = previous.transactionType,
+            categoryId = previous.categoryId ?: autoCategoryId,
+            tag = previous.tag
+        )
+    }
+
+    suspend fun updateCategory(category: Category) {
+        categoryDao.updateCategory(category)
+    }
+
+    suspend fun deleteCategory(category: Category) {
+        categoryDao.deleteCategory(category)
+    }
+
     suspend fun getCategoryByName(name: String): Category? {
         return categoryDao.getCategoryByName(name)
     }
@@ -68,7 +124,8 @@ class ExpenseRepository(
             Category(id = 8, name = "Income", color = 0xFF66BB6A.toInt()),
             Category(id = 9, name = "Refund", color = 0xFF26C6DA.toInt()),
             Category(id = 10, name = "Cashback", color = 0xFF81C784.toInt()),
-            Category(id = 11, name = "Investment", color = 0xFF5C6BC0.toInt())
+            Category(id = 11, name = "Investment", color = 0xFF5C6BC0.toInt()),
+            Category(id = 12, name = "ATM Withdrawal", color = 0xFF546E7A.toInt())
         )
 
         for (cat in defaultCategories) {
@@ -130,16 +187,26 @@ class ExpenseRepository(
                 continue
             }
 
+            // Preserve user-customized INVESTMENT or TRANSFER classifications so re-parsing
+            // on app restart never reverts them back to EXPENSE.
+            val userOverrodeType =
+                (expense.transactionType == Expense.TYPE_INVESTMENT ||
+                    expense.transactionType == Expense.TYPE_TRANSFER) &&
+                    reparsed.transactionType == Expense.TYPE_EXPENSE
+            val effectiveType = if (userOverrodeType) expense.transactionType else reparsed.transactionType
+
             val shouldRefreshCategory =
                 expense.categoryId == null ||
-                    expense.transactionType != reparsed.transactionType ||
+                    expense.transactionType != effectiveType ||
                     !expense.merchantName.equals(reparsed.merchantName, ignoreCase = true)
 
-            val refreshedCategoryId = if (shouldRefreshCategory) {
+            val refreshedCategoryId = if (expense.categoryId != null && userOverrodeType) {
+                expense.categoryId
+            } else if (shouldRefreshCategory) {
                 val categoryName = SmsTransactionParser.autoCategorizeName(
                     merchant = reparsed.merchantName ?: "",
                     smsContent = raw,
-                    transactionType = reparsed.transactionType
+                    transactionType = effectiveType
                 )
                 if (categoryName != null) {
                     val key = categoryName.lowercase()
@@ -154,7 +221,7 @@ class ExpenseRepository(
                         categoryCache[key] = id
                         id
                     }
-                } else if (expense.transactionType != reparsed.transactionType) {
+                } else if (expense.transactionType != effectiveType) {
                     null
                 } else {
                     expense.categoryId
@@ -165,7 +232,7 @@ class ExpenseRepository(
 
             val updated = expense.copy(
                 amount = reparsed.amount,
-                transactionType = reparsed.transactionType,
+                transactionType = effectiveType,
                 account = reparsed.account,
                 merchantName = reparsed.merchantName,
                 paymentMode = reparsed.paymentMode,

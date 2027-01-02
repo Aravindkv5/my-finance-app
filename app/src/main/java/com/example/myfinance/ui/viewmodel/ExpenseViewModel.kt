@@ -10,14 +10,25 @@ import com.example.myfinance.data.Category
 import com.example.myfinance.data.Expense
 import com.example.myfinance.data.ExpenseRepository
 import com.example.myfinance.ui.theme.ThemeMode
+import com.example.myfinance.util.CashWalletSummary
+import com.example.myfinance.util.ExpenseAnalytics
 import com.example.myfinance.util.ExpenseImporter
+import com.example.myfinance.util.IgnoredSmsStore
+import com.example.myfinance.util.MerchantGroup
+import com.example.myfinance.util.MerchantRuleSummary
+import com.example.myfinance.util.MonthlyTrendPoint
+import com.example.myfinance.util.RecurringBill
+import com.example.myfinance.util.SelfTransferPair
 import com.example.myfinance.util.SmsInboxScanner
+import com.example.myfinance.util.SortOrder
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -26,6 +37,7 @@ import java.util.Calendar
 
 enum class Timeframe {
     THIS_MONTH,
+    LAST_MONTH,
     LAST_3_MONTHS,
     LAST_6_MONTHS,
     LAST_1_YEAR,
@@ -73,6 +85,7 @@ data class DashboardUiState(
     val totalIncome: Double = 0.0,
     val totalExpenses: Double = 0.0,
     val totalInvestments: Double = 0.0,
+    val totalTransfers: Double = 0.0,
     val totalRefunds: Double = 0.0,
     val grossExpenses: Double = 0.0,
     val excludedCount: Int = 0,
@@ -84,18 +97,41 @@ data class DashboardUiState(
     val paymentModeBreakdowns: List<PaymentModeBreakdown> = emptyList(),
     val topCategoryBreakdown: CategoryBreakdown? = null,
     val refundCategoryId: Int? = null,
-    val recentExpenses: List<Expense> = emptyList()
+    val recentExpenses: List<Expense> = emptyList(),
+    val todayExpenses: List<Expense> = emptyList(),
+    val todayTotalSpent: Double = 0.0,
+    val monthOverMonthDeltaPercent: Int? = null
 )
 
 class ExpenseViewModel(
     private val repository: ExpenseRepository,
-    context: Context? = null
+    context: Context? = null,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    computeDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : ViewModel() {
 
     private val prefs = context?.applicationContext?.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
 
     private val _themeMode = MutableStateFlow(loadThemeMode())
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    private val _monthlyBudget = MutableStateFlow(prefs?.getFloat(KEY_MONTHLY_BUDGET, 0f)?.toDouble() ?: 0.0)
+    val monthlyBudget: StateFlow<Double> = _monthlyBudget.asStateFlow()
+
+    private val _categoryBudgets = MutableStateFlow(loadCategoryBudgets())
+    val categoryBudgets: StateFlow<Map<Int, Double>> = _categoryBudgets.asStateFlow()
+
+    private val _isAppLockEnabled = MutableStateFlow(prefs?.getBoolean(KEY_APP_LOCK_ENABLED, true) ?: true)
+    val isAppLockEnabled: StateFlow<Boolean> = _isAppLockEnabled.asStateFlow()
+
+    private val _sortOrder = MutableStateFlow(SortOrder.NEWEST)
+    val sortOrder: StateFlow<SortOrder> = _sortOrder.asStateFlow()
+
+    private val _lastBackupTimestamp = MutableStateFlow(prefs?.getLong(KEY_LAST_BACKUP_TS, 0L) ?: 0L)
+    val lastBackupTimestamp: StateFlow<Long> = _lastBackupTimestamp.asStateFlow()
+
+    private val _ignoredSmsCount = MutableStateFlow(context?.let { IgnoredSmsStore.getCount(it) } ?: 0)
+    val ignoredSmsCount: StateFlow<Int> = _ignoredSmsCount.asStateFlow()
 
     private val _isScanningSms = MutableStateFlow(false)
     val isScanningSms: StateFlow<Boolean> = _isScanningSms.asStateFlow()
@@ -107,16 +143,17 @@ class ExpenseViewModel(
     val smsScanTotalCount: StateFlow<Int> = _smsScanTotalCount.asStateFlow()
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             repository.seedSampleDataIfEmpty()
-            // Remove only legacy hardcoded demo transactions if present from earlier versions
-            repository.removeLegacySampleExpenses()
-            // Clean up any previously imported loan SMS messages
-            repository.removeLoanSmsExpenses()
-            // Re-parse existing SMS rows with latest parser (fixes old INCOME misclassifications)
-            repository.reparseExistingSmsTransactions()
-            // Clean up any duplicate SMS-imported transactions (keeping the richest record)
-            repository.removeDuplicateSmsExpenses()
+            val lastMaintenanceVersion = prefs?.getInt(KEY_LAST_MAINTENANCE_VERSION, 0) ?: 0
+            // Run heavy full-DB cleanup/reparse on IO ONLY when upgrading (or in unit tests where prefs == null)
+            if (prefs == null || lastMaintenanceVersion < MAINTENANCE_RULES_VERSION) {
+                repository.removeLegacySampleExpenses()
+                repository.removeLoanSmsExpenses()
+                repository.reparseExistingSmsTransactions()
+                repository.removeDuplicateSmsExpenses()
+                prefs?.edit()?.putInt(KEY_LAST_MAINTENANCE_VERSION, MAINTENANCE_RULES_VERSION)?.apply()
+            }
         }
     }
 
@@ -188,6 +225,12 @@ class ExpenseViewModel(
 
     companion object {
         private const val KEY_LAST_SMS_SCAN_TS = "last_sms_scan_timestamp"
+        private const val KEY_LAST_MAINTENANCE_VERSION = "last_maintenance_rules_version"
+        private const val MAINTENANCE_RULES_VERSION = 18
+        private const val KEY_MONTHLY_BUDGET = "monthly_budget"
+        private const val KEY_CATEGORY_BUDGETS = "category_budgets"
+        private const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
+        private const val KEY_LAST_BACKUP_TS = "last_csv_backup_timestamp"
         const val UNCATEGORIZED_CATEGORY_ID = -1
     }
 
@@ -203,6 +246,49 @@ class ExpenseViewModel(
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
         prefs?.edit()?.putString("theme_mode", mode.name)?.apply()
+    }
+
+    fun setMonthlyBudget(amount: Double) {
+        val sanitized = amount.coerceAtLeast(0.0)
+        _monthlyBudget.value = sanitized
+        prefs?.edit()?.putFloat(KEY_MONTHLY_BUDGET, sanitized.toFloat())?.apply()
+    }
+
+    fun setCategoryBudget(categoryId: Int, amount: Double) {
+        val updated = _categoryBudgets.value.toMutableMap()
+        if (amount <= 0.0) {
+            updated.remove(categoryId)
+        } else {
+            updated[categoryId] = amount
+        }
+        _categoryBudgets.value = updated
+        saveCategoryBudgets(updated)
+    }
+
+    private fun loadCategoryBudgets(): Map<Int, Double> {
+        val raw = prefs?.getString(KEY_CATEGORY_BUDGETS, null) ?: return emptyMap()
+        if (raw.isBlank()) return emptyMap()
+        return raw.split(";").mapNotNull { entry ->
+            val parts = entry.split("=")
+            if (parts.size != 2) return@mapNotNull null
+            val id = parts[0].toIntOrNull() ?: return@mapNotNull null
+            val value = parts[1].toDoubleOrNull()?.takeIf { it > 0.0 } ?: return@mapNotNull null
+            id to value
+        }.toMap()
+    }
+
+    private fun saveCategoryBudgets(map: Map<Int, Double>) {
+        val encoded = map.entries.joinToString(";") { "${it.key}=${it.value}" }
+        prefs?.edit()?.putString(KEY_CATEGORY_BUDGETS, encoded)?.apply()
+    }
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        _isAppLockEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_APP_LOCK_ENABLED, enabled)?.apply()
+    }
+
+    fun setSortOrder(order: SortOrder) {
+        _sortOrder.value = order
     }
 
     val allExpenses: StateFlow<List<Expense>> = repository.allExpenses
@@ -266,23 +352,37 @@ class ExpenseViewModel(
         _selectedCustomMonthYear
     ) { timeframe, customYearMonth -> timeframe to customYearMonth }
 
-    private val tagTypeAndQuerySelection = combine(
+    private val tagTypeQueryAndSort = combine(
         _selectedTagFilter,
         _selectedTypeFilter,
-        _searchQuery
-    ) { tagFilter, typeFilter, query -> Triple(tagFilter, typeFilter, query) }
+        _searchQuery,
+        _sortOrder
+    ) { tagFilter, typeFilter, query, sort ->
+        FilterExtras(tagFilter, typeFilter, query, sort)
+    }
+
+    private data class FilterExtras(
+        val tagFilter: String?,
+        val typeFilter: String?,
+        val query: String,
+        val sortOrder: SortOrder
+    )
 
     val filteredExpenses: StateFlow<List<Expense>> = combine(
-        allExpenses,
+        combine(allExpenses, allCategories) { expenses, categories ->
+            expenses to categories.map { it.id }.toSet()
+        },
         timeframeSelection,
         _selectedCategoryFilter,
         _selectedPaymentModeFilter,
-        tagTypeAndQuerySelection
-    ) { expenses, (timeframe, customYearMonth), categoryFilter, paymentModeFilter, (tagFilter, typeFilter, query) ->
-        val timeframeFiltered = filterByTimeframe(expenses, timeframe, customYearMonth)
+        tagTypeQueryAndSort
+    ) { (expenses, validCategoryIds), (timeframe, customYearMonth), categoryFilter, paymentModeFilter, extras ->
+        val timeframeFiltered = ExpenseAnalytics.filterByTimeframe(expenses, timeframe, customYearMonth)
         val categoryFiltered = when (categoryFilter) {
             null -> timeframeFiltered
-            UNCATEGORIZED_CATEGORY_ID -> timeframeFiltered.filter { it.categoryId == null }
+            UNCATEGORIZED_CATEGORY_ID -> timeframeFiltered.filter {
+                it.categoryId == null || it.categoryId !in validCategoryIds
+            }
             else -> timeframeFiltered.filter { it.categoryId == categoryFilter }
         }
         val paymentModeFiltered = if (paymentModeFilter == null) {
@@ -290,29 +390,32 @@ class ExpenseViewModel(
         } else {
             categoryFiltered.filter { it.paymentMode.equals(paymentModeFilter, ignoreCase = true) }
         }
-        val tagFiltered = if (tagFilter.isNullOrBlank()) {
+        val tagFiltered = if (extras.tagFilter.isNullOrBlank()) {
             paymentModeFiltered
         } else {
-            paymentModeFiltered.filter { it.tag?.trim().equals(tagFilter.trim(), ignoreCase = true) }
+            paymentModeFiltered.filter { it.tag?.trim().equals(extras.tagFilter.trim(), ignoreCase = true) }
         }
-        val typeFiltered = if (typeFilter.isNullOrBlank()) {
+        val typeFiltered = if (extras.typeFilter.isNullOrBlank()) {
             tagFiltered
         } else {
-            tagFiltered.filter { it.transactionType.equals(typeFilter, ignoreCase = true) }
+            tagFiltered.filter { it.transactionType.equals(extras.typeFilter, ignoreCase = true) }
         }
-        if (query.isBlank()) {
+        val queryFiltered = if (extras.query.isBlank()) {
             typeFiltered
         } else {
+            val q = extras.query
             typeFiltered.filter { expense ->
-                (expense.merchantName?.contains(query, ignoreCase = true) == true) ||
-                    expense.account.contains(query, ignoreCase = true) ||
-                    expense.paymentMode.contains(query, ignoreCase = true) ||
-                    expense.transactionType.contains(query, ignoreCase = true) ||
-                    (expense.tag?.contains(query, ignoreCase = true) == true) ||
-                    (expense.smsRawContent?.contains(query, ignoreCase = true) == true)
+                (expense.merchantName?.contains(q, ignoreCase = true) == true) ||
+                    expense.account.contains(q, ignoreCase = true) ||
+                    expense.paymentMode.contains(q, ignoreCase = true) ||
+                    expense.transactionType.contains(q, ignoreCase = true) ||
+                    (expense.tag?.contains(q, ignoreCase = true) == true) ||
+                    (expense.notes?.contains(q, ignoreCase = true) == true) ||
+                    (expense.smsRawContent?.contains(q, ignoreCase = true) == true)
             }
         }
-    }.stateIn(
+        ExpenseAnalytics.sortExpenses(queryFiltered, extras.sortOrder)
+    }.flowOn(computeDispatcher).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
@@ -323,13 +426,12 @@ class ExpenseViewModel(
         allCategories,
         timeframeSelection
     ) { expenses, categories, (timeframe, customYearMonth) ->
-        val timeframeExpenses = filterByTimeframe(expenses, timeframe, customYearMonth)
+        val timeframeExpenses = ExpenseAnalytics.filterByTimeframe(expenses, timeframe, customYearMonth)
 
         val allIncomeList = timeframeExpenses.filter { it.transactionType == Expense.TYPE_INCOME }
         val allInvestmentList = timeframeExpenses.filter { it.transactionType == Expense.TYPE_INVESTMENT }
-        val allExpenseList = timeframeExpenses.filter {
-            it.transactionType != Expense.TYPE_INCOME && it.transactionType != Expense.TYPE_INVESTMENT
-        }
+        val allTransferList = timeframeExpenses.filter { it.transactionType == Expense.TYPE_TRANSFER }
+        val allExpenseList = timeframeExpenses.filter { it.transactionType == Expense.TYPE_EXPENSE }
         val categoryMap = categories.associateBy { it.id }
 
         // Separate manually marked CANCELLED / REFUNDED expenses so they are preserved for audit
@@ -339,16 +441,8 @@ class ExpenseViewModel(
         }
 
         // Separate refund/reversal SMS from true income
-        val refundRegex = Regex("""(?i)\b(refund|refunded|reversal|reversed|cancelled|canceled|chargeback|credited\s+back)\b""")
         val (refundList, incomeList) = allIncomeList.partition { item ->
-            if (item.status == Expense.STATUS_CANCELLED || item.status == Expense.STATUS_REFUNDED) {
-                false
-            } else {
-                val catName = item.categoryId?.let { categoryMap[it]?.name }
-                catName.equals("Refund", ignoreCase = true) ||
-                    refundRegex.containsMatchIn(item.merchantName.orEmpty()) ||
-                    refundRegex.containsMatchIn(item.smsRawContent.orEmpty())
-            }
+            ExpenseAnalytics.isRefundTransaction(item, categoryMap)
         }
 
         // Step 1: Pair refund SMS against already manually marked CANCELLED/REFUNDED expenses first
@@ -380,11 +474,13 @@ class ExpenseViewModel(
         val activeExpenses = completedExpenses.filter { it.id !in matchedExpenseIds }
         val activeIncomeList = incomeList.filter { it.status == Expense.STATUS_COMPLETED }
         val activeInvestments = allInvestmentList.filter { it.status == Expense.STATUS_COMPLETED }
+        val activeTransfers = allTransferList.filter { it.status == Expense.STATUS_COMPLETED }
         val grossExpenses = completedExpenses.sumOf { it.amount }
         val totalRefunds = remainingRefunds.sumOf { it.amount }
         val totalExpenses = (grossExpenses - totalRefunds).coerceAtLeast(0.0)
         val totalIncome = activeIncomeList.sumOf { it.amount }
         val totalInvestments = activeInvestments.sumOf { it.amount }
+        val totalTransfers = activeTransfers.sumOf { it.amount }
         val netBalance = totalIncome - totalExpenses - totalInvestments
         val totalSpent = totalExpenses
 
@@ -423,11 +519,40 @@ class ExpenseViewModel(
             )
         }.sortedByDescending { it.totalAmount }
 
+        val startOfToday = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val todayList = expenses.filter { it.date >= startOfToday }.sortedByDescending { it.date }
+        val todaySpent = todayList
+            .filter { it.status == Expense.STATUS_COMPLETED && it.transactionType == Expense.TYPE_EXPENSE }
+            .sumOf { it.amount }
+
+        val targetYmForMoM = when (timeframe) {
+            Timeframe.THIS_MONTH -> ExpenseAnalytics.currentYearMonth()
+            Timeframe.LAST_MONTH -> {
+                val (y, m) = ExpenseAnalytics.currentYearMonth()
+                val prev = Calendar.getInstance().apply {
+                    clear()
+                    set(Calendar.YEAR, y)
+                    set(Calendar.MONTH, m)
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    add(Calendar.MONTH, -1)
+                }
+                prev.get(Calendar.YEAR) to prev.get(Calendar.MONTH)
+            }
+            Timeframe.CUSTOM_MONTH -> customYearMonth
+            else -> null
+        }
+
         DashboardUiState(
             totalSpent = totalSpent,
             totalIncome = totalIncome,
             totalExpenses = totalExpenses,
             totalInvestments = totalInvestments,
+            totalTransfers = totalTransfers,
             totalRefunds = totalRefunds,
             grossExpenses = grossExpenses,
             excludedCount = manualExcludedExpenses.size,
@@ -439,12 +564,51 @@ class ExpenseViewModel(
             paymentModeBreakdowns = paymentModeBreakdowns,
             topCategoryBreakdown = topCategory,
             refundCategoryId = categories.firstOrNull { it.name.equals("Refund", ignoreCase = true) }?.id,
-            recentExpenses = timeframeExpenses.take(5)
+            recentExpenses = timeframeExpenses.take(5),
+            todayExpenses = todayList,
+            todayTotalSpent = todaySpent,
+            monthOverMonthDeltaPercent = targetYmForMoM?.let {
+                ExpenseAnalytics.computeMonthOverMonthDeltaPercent(expenses, categories, targetYearMonth = it)
+            }
         )
-    }.stateIn(
+    }.flowOn(computeDispatcher).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = DashboardUiState()
+    )
+
+    // 6-month trend comparing Expense vs Investment vs Income
+    val monthlyTrends: StateFlow<List<MonthlyTrendPoint>> = combine(
+        allExpenses,
+        allCategories
+    ) { expenses, categories ->
+        ExpenseAnalytics.computeMonthlyTrend(expenses, categories, months = 6)
+    }.flowOn(computeDispatcher).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    // Auto-detected recurring monthly debits and subscriptions
+    val recurringBills: StateFlow<List<RecurringBill>> = allExpenses
+        .map { expenses -> ExpenseAnalytics.computeRecurringBills(expenses) }
+        .flowOn(computeDispatcher)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    // Uncategorized expenses grouped by merchant for bulk organization
+    val uncategorizedGroups: StateFlow<List<MerchantGroup>> = combine(
+        allExpenses,
+        allCategories
+    ) { expenses, categories ->
+        ExpenseAnalytics.computeUncategorizedGroups(expenses, categories.map { it.id }.toSet())
+    }.flowOn(computeDispatcher).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
     )
 
     // 5-period spend summaries for EVERY category (This Month / 3M / 6M / 1Y / All Time)
@@ -452,68 +616,8 @@ class ExpenseViewModel(
         allExpenses,
         allCategories
     ) { expenses, categories ->
-        // Include ALL completed transactions (EXPENSE, INVESTMENT, AND INCOME/REFUND/CASHBACK)
-        // so categories like Refund, Salary, Income, and Cashback accurately show their totals.
-        val relevant = expenses.filter { it.status == Expense.STATUS_COMPLETED }
-        val periodsConfig = listOf(
-            Timeframe.THIS_MONTH to "This Month",
-            Timeframe.LAST_3_MONTHS to "3 Months",
-            Timeframe.LAST_6_MONTHS to "6 Months",
-            Timeframe.LAST_1_YEAR to "1 Year",
-            Timeframe.ALL to "All Time"
-        )
-        val filteredByPeriod = periodsConfig.map { (tf, label) ->
-            Triple(tf, label, filterByTimeframe(relevant, tf, currentYearMonth()))
-        }
-
-        val summaries = categories.map { category ->
-            val stats = filteredByPeriod.map { (tf, label, items) ->
-                val matches = items.filter { it.categoryId == category.id }
-                PeriodStat(
-                    label = label,
-                    timeframe = tf,
-                    totalAmount = matches.sumOf { it.amount },
-                    transactionCount = matches.size
-                )
-            }
-            EntityPeriodSummary(
-                key = "cat_${category.id}",
-                name = category.name,
-                colorInt = category.color ?: 0xFF78909C.toInt(),
-                isTag = false,
-                categoryId = category.id,
-                periods = stats
-            )
-        }.toMutableList()
-
-        val uncatStats = filteredByPeriod.map { (tf, label, items) ->
-            val matches = items.filter { it.categoryId == null }
-            PeriodStat(
-                label = label,
-                timeframe = tf,
-                totalAmount = matches.sumOf { it.amount },
-                transactionCount = matches.size
-            )
-        }
-        if (uncatStats.last().transactionCount > 0) {
-            summaries.add(
-                EntityPeriodSummary(
-                    key = "cat_$UNCATEGORIZED_CATEGORY_ID",
-                    name = "Uncategorized",
-                    colorInt = 0xFF9E9E9E.toInt(),
-                    isTag = false,
-                    categoryId = UNCATEGORIZED_CATEGORY_ID,
-                    periods = uncatStats
-                )
-            )
-        }
-
-        summaries.sortedWith(
-            compareByDescending<EntityPeriodSummary> { it.thisMonthAmount }
-                .thenByDescending { it.allTimeAmount }
-                .thenBy { it.name.lowercase() }
-        )
-    }.stateIn(
+        ExpenseAnalytics.computeCategoryPeriodSummaries(expenses, categories, UNCATEGORIZED_CATEGORY_ID)
+    }.flowOn(computeDispatcher).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
@@ -524,52 +628,44 @@ class ExpenseViewModel(
         allExpenses,
         allTags
     ) { expenses, tags ->
-        // Include ALL completed transactions so tags applied to any transaction type are counted.
-        val relevant = expenses.filter { it.status == Expense.STATUS_COMPLETED }
-        val periodsConfig = listOf(
-            Timeframe.THIS_MONTH to "This Month",
-            Timeframe.LAST_3_MONTHS to "3 Months",
-            Timeframe.LAST_6_MONTHS to "6 Months",
-            Timeframe.LAST_1_YEAR to "1 Year",
-            Timeframe.ALL to "All Time"
-        )
-        val filteredByPeriod = periodsConfig.map { (tf, label) ->
-            Triple(tf, label, filterByTimeframe(relevant, tf, currentYearMonth()))
-        }
-
-        val tagPalette = listOf(
-            0xFF5C6BC0.toInt(), 0xFF26A69A.toInt(), 0xFFEC407A.toInt(),
-            0xFFFFA726.toInt(), 0xFF42A5F5.toInt(), 0xFFAB47BC.toInt()
-        )
-
-        tags.mapIndexed { index, tag ->
-            val stats = filteredByPeriod.map { (tf, label, items) ->
-                val matches = items.filter { it.tag?.trim().equals(tag.trim(), ignoreCase = true) }
-                PeriodStat(
-                    label = label,
-                    timeframe = tf,
-                    totalAmount = matches.sumOf { it.amount },
-                    transactionCount = matches.size
-                )
-            }
-            EntityPeriodSummary(
-                key = "tag_${tag.lowercase()}",
-                name = tag,
-                colorInt = tagPalette[index % tagPalette.size],
-                isTag = true,
-                tagName = tag,
-                periods = stats
-            )
-        }.sortedWith(
-            compareByDescending<EntityPeriodSummary> { it.thisMonthAmount }
-                .thenByDescending { it.allTimeAmount }
-                .thenBy { it.name.lowercase() }
-        )
-    }.stateIn(
+        ExpenseAnalytics.computeTagPeriodSummaries(expenses, tags)
+    }.flowOn(computeDispatcher).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
     )
+
+    // Potential same-amount debit + credit self-transfers (within 30 min)
+    val potentialSelfTransfers: StateFlow<List<SelfTransferPair>> = combine(
+        allExpenses,
+        allCategories
+    ) { expenses, categories ->
+        ExpenseAnalytics.detectPotentialSelfTransfers(expenses, categories)
+    }.flowOn(computeDispatcher).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    // Cash wallet estimate (ATM CASH TRANSFER withdrawals minus manual/tracked CASH expenses)
+    val cashWalletSummary: StateFlow<CashWalletSummary> = allExpenses
+        .map { expenses -> ExpenseAnalytics.computeCashWalletSummary(expenses) }
+        .flowOn(computeDispatcher)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = CashWalletSummary(0.0, 0.0, 0.0)
+        )
+
+    // Implicit learned auto-rules per merchant (visible & manageable in Settings)
+    val merchantRules: StateFlow<List<MerchantRuleSummary>> = allExpenses
+        .map { expenses -> ExpenseAnalytics.computeLearnedMerchantRules(expenses) }
+        .flowOn(computeDispatcher)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
 
     fun selectTimeframe(timeframe: Timeframe) {
         _selectedTimeframe.value = timeframe
@@ -665,15 +761,94 @@ class ExpenseViewModel(
         }
     }
 
+    fun updateCategory(category: Category) {
+        val trimmed = category.name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            repository.updateCategory(category.copy(name = trimmed))
+        }
+    }
+
+    fun deleteCategory(category: Category) {
+        viewModelScope.launch {
+            repository.deleteCategory(category)
+            if (_selectedCategoryFilter.value == category.id) {
+                _selectedCategoryFilter.value = null
+            }
+        }
+    }
+
+    fun renameOrMergeTag(oldTag: String, newTag: String?) {
+        val oldCleaned = oldTag.trim()
+        if (oldCleaned.isBlank()) return
+        val newCleaned = newTag?.trim()?.takeIf { it.isNotBlank() }
+        viewModelScope.launch {
+            repository.renameTagEverywhere(oldCleaned, newCleaned)
+            if (_selectedTagFilter.value?.equals(oldCleaned, ignoreCase = true) == true) {
+                _selectedTagFilter.value = newCleaned
+            }
+        }
+    }
+
+    fun updateExpenseMerchant(
+        expense: Expense,
+        newMerchantName: String,
+        applyToMatchingMerchant: Boolean = true
+    ) {
+        val cleaned = newMerchantName.trim()
+        if (cleaned.isBlank()) return
+        viewModelScope.launch {
+            val oldMerchant = expense.merchantName?.trim()
+            if (applyToMatchingMerchant &&
+                !oldMerchant.isNullOrBlank() &&
+                !com.example.myfinance.util.SmsTransactionParser.isGenericMerchant(oldMerchant)
+            ) {
+                repository.updateMerchantNameForAll(oldMerchant, cleaned)
+            } else {
+                repository.updateExpense(expense.copy(merchantName = cleaned))
+            }
+        }
+    }
+
     fun updateExpenseStatus(expense: Expense, status: String) {
         viewModelScope.launch {
             repository.updateExpense(expense.copy(status = status))
         }
     }
 
-    fun updateExpenseType(expense: Expense, transactionType: String) {
+    fun updateExpenseType(
+        expense: Expense,
+        transactionType: String,
+        applyToMatchingMerchant: Boolean = true
+    ) {
         viewModelScope.launch {
-            repository.updateExpense(expense.copy(transactionType = transactionType))
+            val merchant = expense.merchantName?.trim()
+            if (applyToMatchingMerchant &&
+                !merchant.isNullOrBlank() &&
+                !com.example.myfinance.util.SmsTransactionParser.isGenericMerchant(merchant)
+            ) {
+                repository.updateTypeForMerchant(merchant, transactionType)
+            } else {
+                repository.updateExpense(expense.copy(transactionType = transactionType))
+            }
+        }
+    }
+
+    fun updateExpenseNotes(expense: Expense, notes: String?) {
+        val cleaned = notes?.trim()?.takeIf { it.isNotBlank() }
+        viewModelScope.launch {
+            repository.updateExpense(expense.copy(notes = cleaned))
+        }
+    }
+
+    fun countOtherTransactionsForMerchant(expense: Expense): Int {
+        val merchant = expense.merchantName?.trim() ?: return 0
+        if (merchant.isBlank() || com.example.myfinance.util.SmsTransactionParser.isGenericMerchant(merchant)) {
+            return 0
+        }
+        return allExpenses.value.count { other ->
+            other.id != expense.id &&
+                other.merchantName?.trim()?.equals(merchant, ignoreCase = true) == true
         }
     }
 
@@ -686,6 +861,42 @@ class ExpenseViewModel(
         }
     }
 
+    fun restoreExpense(expense: Expense) {
+        viewModelScope.launch {
+            repository.insertExpense(expense)
+        }
+    }
+
+    fun markPairAsTransfer(debit: Expense, credit: Expense) {
+        viewModelScope.launch {
+            repository.updateExpense(debit.copy(transactionType = Expense.TYPE_TRANSFER))
+            repository.updateExpense(credit.copy(transactionType = Expense.TYPE_TRANSFER))
+        }
+    }
+
+    fun markAllPairsAsTransfer(pairs: List<SelfTransferPair>) {
+        viewModelScope.launch {
+            for (pair in pairs) {
+                repository.updateExpense(pair.debit.copy(transactionType = Expense.TYPE_TRANSFER))
+                repository.updateExpense(pair.credit.copy(transactionType = Expense.TYPE_TRANSFER))
+            }
+        }
+    }
+
+    fun ignoreAsNonTransaction(context: Context, expense: Expense) {
+        val raw = expense.smsRawContent
+        if (!raw.isNullOrBlank() && !raw.startsWith("Manually added:")) {
+            IgnoredSmsStore.ignoreSms(context, raw)
+            _ignoredSmsCount.value = IgnoredSmsStore.getCount(context)
+        }
+        deleteExpense(expense)
+    }
+
+    fun clearIgnoredSmsRules(context: Context) {
+        IgnoredSmsStore.clearAll(context)
+        _ignoredSmsCount.value = 0
+    }
+
     fun addManualExpense(
         amount: Double,
         merchant: String,
@@ -693,13 +904,14 @@ class ExpenseViewModel(
         categoryId: Int?,
         paymentMode: String = "CARD",
         transactionType: String = "EXPENSE",
-        tag: String? = null
+        tag: String? = null,
+        dateMillis: Long = System.currentTimeMillis()
     ) {
         val cleanedTag = tag?.trim()?.takeIf { it.isNotBlank() }
         viewModelScope.launch {
             val expense = Expense(
                 amount = amount,
-                date = System.currentTimeMillis(),
+                date = dateMillis,
                 account = account,
                 merchantName = merchant,
                 categoryId = categoryId,
@@ -742,7 +954,10 @@ class ExpenseViewModel(
                                 categoryId = cat.id,
                                 smsRawContent = record.smsRawContent,
                                 paymentMode = record.paymentMode,
-                                transactionType = record.transactionType
+                                transactionType = record.transactionType,
+                                tag = record.tag,
+                                status = record.status,
+                                notes = record.notes
                             )
                         )
                     }
@@ -769,95 +984,22 @@ class ExpenseViewModel(
     fun shareCsv(context: Context, expensesToExport: List<Expense>? = null) {
         val targetExpenses = expensesToExport ?: allExpenses.value
         com.example.myfinance.util.ExpenseExporter.shareCsvFile(context, targetExpenses, allCategories.value)
+        recordBackupTimestamp()
     }
 
     fun exportCsvToUri(context: Context, uri: Uri, expensesToExport: List<Expense>? = null) {
         val targetExpenses = expensesToExport ?: allExpenses.value
-        com.example.myfinance.util.ExpenseExporter.exportToUri(context, uri, targetExpenses, allCategories.value)
+        val ok = com.example.myfinance.util.ExpenseExporter.exportToUri(context, uri, targetExpenses, allCategories.value)
+        if (ok) recordBackupTimestamp()
     }
 
-    private fun currentYearMonth(): Pair<Int, Int> {
-        val cal = Calendar.getInstance()
-        return cal.get(Calendar.YEAR) to cal.get(Calendar.MONTH)
+    private fun recordBackupTimestamp() {
+        val now = System.currentTimeMillis()
+        _lastBackupTimestamp.value = now
+        prefs?.edit()?.putLong(KEY_LAST_BACKUP_TS, now)?.apply()
     }
 
-    private fun filterByTimeframe(
-        expenses: List<Expense>,
-        timeframe: Timeframe,
-        customYearMonth: Pair<Int, Int>
-    ): List<Expense> {
-        return when (timeframe) {
-            Timeframe.ALL -> expenses
-            Timeframe.THIS_MONTH -> {
-                val startOfMonth = Calendar.getInstance().apply {
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    set(Calendar.HOUR_OF_DAY, 0)
-                    set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }.timeInMillis
-                expenses.filter { it.date >= startOfMonth }
-            }
-            Timeframe.LAST_3_MONTHS -> {
-                val startOfThreeMonths = Calendar.getInstance().apply {
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    add(Calendar.MONTH, -2)
-                    set(Calendar.HOUR_OF_DAY, 0)
-                    set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }.timeInMillis
-                expenses.filter { it.date >= startOfThreeMonths }
-            }
-            Timeframe.LAST_6_MONTHS -> {
-                val startOfSixMonths = Calendar.getInstance().apply {
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    add(Calendar.MONTH, -5)
-                    set(Calendar.HOUR_OF_DAY, 0)
-                    set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }.timeInMillis
-                expenses.filter { it.date >= startOfSixMonths }
-            }
-            Timeframe.LAST_1_YEAR -> {
-                val startOfYear = Calendar.getInstance().apply {
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    add(Calendar.MONTH, -11)
-                    set(Calendar.HOUR_OF_DAY, 0)
-                    set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }.timeInMillis
-                expenses.filter { it.date >= startOfYear }
-            }
-            Timeframe.CUSTOM_MONTH -> {
-                val (year, month) = customYearMonth
-                val start = Calendar.getInstance().apply {
-                    clear()
-                    set(Calendar.YEAR, year)
-                    set(Calendar.MONTH, month)
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    set(Calendar.HOUR_OF_DAY, 0)
-                    set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }.timeInMillis
-                val end = Calendar.getInstance().apply {
-                    clear()
-                    set(Calendar.YEAR, year)
-                    set(Calendar.MONTH, month)
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    add(Calendar.MONTH, 1)
-                    set(Calendar.HOUR_OF_DAY, 0)
-                    set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }.timeInMillis
-                expenses.filter { it.date in start until end }
-            }
-        }
-    }
+    private fun currentYearMonth(): Pair<Int, Int> = ExpenseAnalytics.currentYearMonth()
 
     class Factory(
         private val repository: ExpenseRepository,

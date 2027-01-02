@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Block
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -85,13 +87,17 @@ import java.util.Locale
 fun TransactionDetailPane(
     expense: Expense?,
     categories: List<Category>,
-    onCategoryChanged: (Expense, Int?) -> Unit,
+    onCategoryChanged: (Expense, Int?, Boolean) -> Unit,
     onDeleteExpense: (Expense) -> Unit,
     modifier: Modifier = Modifier,
     availableTags: List<String> = emptyList(),
-    onTagChanged: (Expense, String?) -> Unit = { _, _ -> },
+    onTagChanged: (Expense, String?, Boolean) -> Unit = { _, _, _ -> },
     onStatusChanged: (Expense, String) -> Unit = { _, _ -> },
-    onTypeChanged: (Expense, String) -> Unit = { _, _ -> },
+    onTypeChanged: (Expense, String, Boolean) -> Unit = { _, _, _ -> },
+    onNotesChanged: (Expense, String?) -> Unit = { _, _ -> },
+    onMerchantRenamed: (Expense, String, Boolean) -> Unit = { _, _, _ -> },
+    onIgnoreAsNonTransaction: ((Expense) -> Unit)? = null,
+    otherMatchingMerchantCount: Int = 0,
     onAddCategory: (name: String, color: Int, onCreated: (Int) -> Unit) -> Unit = { _, _, _ -> },
     onBack: (() -> Unit)? = null
 ) {
@@ -115,10 +121,18 @@ fun TransactionDetailPane(
     val dateFormat = remember { SimpleDateFormat("MMMM dd, yyyy • h:mm:ss a", Locale.US) }
 
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showIgnoreDialog by remember { mutableStateOf(false) }
     var showTagDialog by remember { mutableStateOf(false) }
+    var showNotesDialog by remember { mutableStateOf(false) }
+    var showRenameMerchantDialog by remember { mutableStateOf(false) }
     var showCategorySheet by remember { mutableStateOf(false) }
     var showCreateCategoryDialog by remember { mutableStateOf(false) }
-    val isBulkMerchant = !SmsTransactionParser.isGenericMerchant(expense.merchantName)
+    var pendingCategoryChoice by remember { mutableStateOf<Pair<Boolean, Int?>?>(null) } // Marker + categoryId
+    var pendingTagChoice by remember { mutableStateOf<Pair<Boolean, String?>?>(null) } // Marker + tag
+    var pendingTypeChoice by remember { mutableStateOf<String?>(null) }
+    var pendingMerchantChoice by remember { mutableStateOf<String?>(null) }
+    val hasSimilarTransactions = otherMatchingMerchantCount > 0 &&
+        !SmsTransactionParser.isGenericMerchant(expense.merchantName)
 
     val currentCategory = categories.find { it.id == expense.categoryId }
 
@@ -166,19 +180,23 @@ fun TransactionDetailPane(
         // Header Card (Amount & Merchant)
         val isIncome = expense.transactionType == Expense.TYPE_INCOME
         val isInvestment = expense.transactionType == Expense.TYPE_INVESTMENT
+        val isTransfer = expense.transactionType == Expense.TYPE_TRANSFER
         val heroIconBg = when {
             isIncome -> Color(0xFFE8F5E9)
             isInvestment -> Color(0xFFE8EAF6)
+            isTransfer -> Color(0xFFECEFF1)
             else -> MaterialTheme.colorScheme.primaryContainer
         }
         val heroIconTint = when {
             isIncome -> Color(0xFF2E7D32)
             isInvestment -> Color(0xFF3949AB)
+            isTransfer -> Color(0xFF546E7A)
             else -> MaterialTheme.colorScheme.onPrimaryContainer
         }
         val heroIcon = when {
             isIncome -> Icons.AutoMirrored.Rounded.TrendingUp
             isInvestment -> Icons.Rounded.Savings
+            isTransfer -> Icons.Rounded.SwapHoriz
             else -> Icons.AutoMirrored.Rounded.ReceiptLong
         }
 
@@ -212,12 +230,29 @@ fun TransactionDetailPane(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                Text(
-                    text = expense.merchantName ?: "Unknown Merchant",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = expense.merchantName ?: "Unknown Merchant",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    IconButton(
+                        onClick = { showRenameMerchantDialog = true },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Rename merchant",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -226,6 +261,7 @@ fun TransactionDetailPane(
                     text = when {
                         isIncome -> "+ ${currencyFormat.format(expense.amount)}"
                         isInvestment -> currencyFormat.format(expense.amount)
+                        isTransfer -> "↔ ${currencyFormat.format(expense.amount)}"
                         else -> "- ${currencyFormat.format(expense.amount)}"
                     },
                     style = MaterialTheme.typography.displaySmall,
@@ -235,6 +271,7 @@ fun TransactionDetailPane(
                         isExcluded -> MaterialTheme.colorScheme.onSurfaceVariant
                         isIncome -> Color(0xFF2E7D32)
                         isInvestment -> Color(0xFF5C6BC0)
+                        isTransfer -> Color(0xFF546E7A)
                         else -> MaterialTheme.colorScheme.error
                     },
                     textAlign = TextAlign.Center
@@ -253,6 +290,7 @@ fun TransactionDetailPane(
                         color = when {
                             isIncome -> Color(0xFFE8F5E9)
                             isInvestment -> Color(0xFFE8EAF6)
+                            isTransfer -> Color(0xFFECEFF1)
                             else -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
                         }
                     ) {
@@ -262,6 +300,7 @@ fun TransactionDetailPane(
                             color = when {
                                 isIncome -> Color(0xFF2E7D32)
                                 isInvestment -> Color(0xFF3949AB)
+                                isTransfer -> Color(0xFF37474F)
                                 else -> MaterialTheme.colorScheme.onErrorContainer
                             },
                             fontWeight = FontWeight.Bold,
@@ -316,16 +355,39 @@ fun TransactionDetailPane(
                     val types = listOf(
                         Expense.TYPE_EXPENSE to "Expense",
                         Expense.TYPE_INCOME to "Income",
-                        Expense.TYPE_INVESTMENT to "Invest"
+                        Expense.TYPE_INVESTMENT to "Invest",
+                        Expense.TYPE_TRANSFER to "Transfer"
                     )
                     types.forEachIndexed { index, (typeKey, label) ->
                         SegmentedButton(
                             selected = expense.transactionType.equals(typeKey, ignoreCase = true),
-                            onClick = { onTypeChanged(expense, typeKey) },
+                            onClick = {
+                                if (!expense.transactionType.equals(typeKey, ignoreCase = true)) {
+                                    if (hasSimilarTransactions) {
+                                        pendingTypeChoice = typeKey
+                                    } else {
+                                        onTypeChanged(expense, typeKey, false)
+                                    }
+                                }
+                            },
                             shape = SegmentedButtonDefaults.itemShape(index = index, count = types.size),
-                            label = { Text(label, maxLines = 1, softWrap = false) }
+                            label = { Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
+                }
+                if (hasSimilarTransactions) {
+                    Text(
+                        text = "Future SMS from \"${expense.merchantName}\" will automatically remember your latest Type, Category, and Tag.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (isTransfer) {
+                    Text(
+                        text = "ATM withdrawals & self-transfers are excluded from expense totals so spending isn't double-counted when you add cash expenses manually.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -375,13 +437,6 @@ fun TransactionDetailPane(
                         )
                     }
                 }
-                if (isBulkMerchant) {
-                    Text(
-                        text = "Applies to all \"${expense.merchantName}\" transactions",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
         }
 
@@ -390,11 +445,66 @@ fun TransactionDetailPane(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp)
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Label,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Tag",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                TextButton(onClick = { showTagDialog = true }) {
+                    val currentTag = expense.tag?.takeIf { it.isNotBlank() }
+                    if (currentTag != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer
+                        ) {
+                            Text(
+                                text = currentTag,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Add Tag", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        // Notes / Comments Card
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp)
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -403,48 +513,49 @@ fun TransactionDetailPane(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Label,
+                            imageVector = Icons.AutoMirrored.Rounded.Notes,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Tag",
+                            text = "Notes",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                     }
 
-                    TextButton(onClick = { showTagDialog = true }) {
-                        val currentTag = expense.tag?.takeIf { it.isNotBlank() }
-                        if (currentTag != null) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.tertiaryContainer
-                            ) {
-                                Text(
-                                    text = currentTag,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Add Tag", fontWeight = FontWeight.SemiBold)
-                        }
+                    TextButton(onClick = { showNotesDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (expense.notes.isNullOrBlank()) "Add Note" else "Edit",
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
-                if (isBulkMerchant) {
+
+                if (!expense.notes.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = expense.notes,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                } else {
                     Text(
-                        text = "Applies to all \"${expense.merchantName}\" transactions",
+                        text = "Add a comment or reminder for this transaction.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -620,6 +731,54 @@ fun TransactionDetailPane(
                 }
             }
         }
+
+        if (onIgnoreAsNonTransaction != null &&
+            !expense.smsRawContent.isNullOrBlank() &&
+            !expense.smsRawContent.startsWith("Manually added:")
+        ) {
+            TextButton(
+                onClick = { showIgnoreDialog = true },
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Block,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.error
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Not a Transaction (Mute SMS)",
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+
+    if (showIgnoreDialog && onIgnoreAsNonTransaction != null) {
+        AlertDialog(
+            onDismissRequest = { showIgnoreDialog = false },
+            title = { Text("Mute Junk SMS?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("This will delete this entry and mute this exact SMS so future inbox scans will never re-import it. You can reset ignored messages in Settings.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showIgnoreDialog = false
+                        onIgnoreAsNonTransaction(expense)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete & Mute")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showIgnoreDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showDeleteDialog) {
@@ -653,7 +812,37 @@ fun TransactionDetailPane(
             onDismiss = { showTagDialog = false },
             onSave = { newTag ->
                 showTagDialog = false
-                onTagChanged(expense, newTag)
+                if (hasSimilarTransactions) {
+                    pendingTagChoice = true to newTag
+                } else {
+                    onTagChanged(expense, newTag, false)
+                }
+            }
+        )
+    }
+
+    if (showNotesDialog) {
+        NotesEditDialog(
+            currentNotes = expense.notes,
+            onDismiss = { showNotesDialog = false },
+            onSave = { newNotes ->
+                showNotesDialog = false
+                onNotesChanged(expense, newNotes)
+            }
+        )
+    }
+
+    if (showRenameMerchantDialog) {
+        RenameMerchantDialog(
+            currentName = expense.merchantName.orEmpty(),
+            onDismiss = { showRenameMerchantDialog = false },
+            onSave = { newName ->
+                showRenameMerchantDialog = false
+                if (hasSimilarTransactions) {
+                    pendingMerchantChoice = newName
+                } else {
+                    onMerchantRenamed(expense, newName, false)
+                }
             }
         )
     }
@@ -662,9 +851,15 @@ fun TransactionDetailPane(
         CategoryPickerSheet(
             categories = categories,
             selectedCategoryId = expense.categoryId,
-            subtitle = if (isBulkMerchant) "Applies to all \"${expense.merchantName}\" transactions" else null,
+            subtitle = if (hasSimilarTransactions) {
+                "${otherMatchingMerchantCount + 1} \"${expense.merchantName}\" transactions found"
+            } else null,
             onCategorySelected = { catId ->
-                onCategoryChanged(expense, catId)
+                if (hasSimilarTransactions) {
+                    pendingCategoryChoice = true to catId
+                } else {
+                    onCategoryChanged(expense, catId, false)
+                }
             },
             onNewCategoryClick = {
                 showCategorySheet = false
@@ -680,11 +875,204 @@ fun TransactionDetailPane(
             onCreate = { name, color ->
                 showCreateCategoryDialog = false
                 onAddCategory(name, color) { newId ->
-                    onCategoryChanged(expense, newId)
+                    if (hasSimilarTransactions) {
+                        pendingCategoryChoice = true to newId
+                    } else {
+                        onCategoryChanged(expense, newId, false)
+                    }
                 }
             }
         )
     }
+
+    // Confirmation prompt: Apply Category change to all similar transactions or just this one?
+    pendingCategoryChoice?.let { (_, catId) ->
+        val totalMatches = otherMatchingMerchantCount + 1
+        AlertDialog(
+            onDismissRequest = { pendingCategoryChoice = null },
+            title = { Text("Apply to Similar Transactions?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Do you want to update the category for all $totalMatches \"${expense.merchantName}\" transactions, or just this one?")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingCategoryChoice = null
+                    onCategoryChanged(expense, catId, true)
+                }) {
+                    Text("All ($totalMatches)")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingCategoryChoice = null
+                    onCategoryChanged(expense, catId, false)
+                }) {
+                    Text("Just This One")
+                }
+            }
+        )
+    }
+
+    // Confirmation prompt: Apply Tag change to all similar transactions or just this one?
+    pendingTagChoice?.let { (_, newTag) ->
+        val totalMatches = otherMatchingMerchantCount + 1
+        val actionText = if (newTag.isNullOrBlank()) "remove the tag from" else "add the tag \"$newTag\" to"
+        AlertDialog(
+            onDismissRequest = { pendingTagChoice = null },
+            title = { Text("Apply to Similar Transactions?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Do you want to $actionText all $totalMatches \"${expense.merchantName}\" transactions, or just this one?")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingTagChoice = null
+                    onTagChanged(expense, newTag, true)
+                }) {
+                    Text("All ($totalMatches)")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingTagChoice = null
+                    onTagChanged(expense, newTag, false)
+                }) {
+                    Text("Just This One")
+                }
+            }
+        )
+    }
+    // Confirmation prompt: Apply Transaction Type change to all similar transactions or just this one?
+    pendingTypeChoice?.let { newType ->
+        val totalMatches = otherMatchingMerchantCount + 1
+        AlertDialog(
+            onDismissRequest = { pendingTypeChoice = null },
+            title = { Text("Apply to Similar Transactions?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Do you want to change the type to $newType for all $totalMatches \"${expense.merchantName}\" transactions, or just this one?\n\nFuture SMS from \"${expense.merchantName}\" will also use this type automatically.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingTypeChoice = null
+                    onTypeChanged(expense, newType, true)
+                }) {
+                    Text("All ($totalMatches)")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingTypeChoice = null
+                    onTypeChanged(expense, newType, false)
+                }) {
+                    Text("Just This One")
+                }
+            }
+        )
+    }
+
+    // Confirmation prompt: Apply Merchant Rename to all similar transactions or just this one?
+    pendingMerchantChoice?.let { newName ->
+        val totalMatches = otherMatchingMerchantCount + 1
+        AlertDialog(
+            onDismissRequest = { pendingMerchantChoice = null },
+            title = { Text("Rename Similar Transactions?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Do you want to rename all $totalMatches \"${expense.merchantName}\" transactions to \"$newName\", or just this one?")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingMerchantChoice = null
+                    onMerchantRenamed(expense, newName, true)
+                }) {
+                    Text("All ($totalMatches)")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingMerchantChoice = null
+                    onMerchantRenamed(expense, newName, false)
+                }) {
+                    Text("Just This One")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun RenameMerchantDialog(
+    currentName: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var merchantText by remember(currentName) { mutableStateOf(currentName) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Merchant Name", fontWeight = FontWeight.Bold) },
+        text = {
+            OutlinedTextField(
+                value = merchantText,
+                onValueChange = { merchantText = it },
+                label = { Text("Merchant / Payee name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(merchantText.trim()) },
+                enabled = merchantText.trim().isNotBlank()
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun NotesEditDialog(
+    currentNotes: String?,
+    onDismiss: () -> Unit,
+    onSave: (String?) -> Unit
+) {
+    var notesText by remember(currentNotes) { mutableStateOf(currentNotes.orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Transaction Notes", fontWeight = FontWeight.Bold) },
+        text = {
+            OutlinedTextField(
+                value = notesText,
+                onValueChange = { notesText = it },
+                label = { Text("Add comments or details") },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(onClick = { onSave(notesText.trim().takeIf { it.isNotBlank() }) }) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            Row {
+                if (!currentNotes.isNullOrBlank()) {
+                    TextButton(onClick = { onSave(null) }) {
+                        Text("Remove", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+            }
+        }
+    )
 }
 
 @Composable

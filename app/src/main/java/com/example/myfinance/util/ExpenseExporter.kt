@@ -20,7 +20,7 @@ object ExpenseExporter {
         val sb = StringBuilder()
 
         // Header line
-        sb.append("ID,Date,Merchant,Amount,Category,Account,Payment Mode,Transaction Type,Raw SMS\n")
+        sb.append("ID,Date,Merchant,Amount,Category,Account,Payment Mode,Transaction Type,Raw SMS,Tag,Status,Notes\n")
 
         for (expense in expenses) {
             val dateStr = dateFormat.format(Date(expense.date))
@@ -31,6 +31,9 @@ object ExpenseExporter {
             val paymentMode = expense.paymentMode
             val transactionType = expense.transactionType
             val smsContent = expense.smsRawContent ?: ""
+            val tag = expense.tag ?: ""
+            val status = expense.status
+            val notes = expense.notes ?: ""
 
             sb.append("${expense.id},")
                 .append("${escapeCsv(dateStr)},")
@@ -40,7 +43,10 @@ object ExpenseExporter {
                 .append("${escapeCsv(account)},")
                 .append("${escapeCsv(paymentMode)},")
                 .append("${escapeCsv(transactionType)},")
-                .append("${escapeCsv(smsContent)}\n")
+                .append("${escapeCsv(smsContent)},")
+                .append("${escapeCsv(tag)},")
+                .append("${escapeCsv(status)},")
+                .append("${escapeCsv(notes)}\n")
         }
 
         return sb.toString()

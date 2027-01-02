@@ -8,13 +8,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -46,22 +49,86 @@ private val CATEGORY_COLORS = listOf(
     0xFF78909C.toInt()  // Blue Grey
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CreateCategoryDialog(
     onDismiss: () -> Unit,
     onCreate: (name: String, color: Int) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var selectedColor by remember { mutableIntStateOf(CATEGORY_COLORS[4]) }
+    CategoryFormDialog(
+        title = "New Category",
+        confirmLabel = "Create",
+        onDismiss = onDismiss,
+        onSave = onCreate
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CategoryFormDialog(
+    title: String,
+    confirmLabel: String,
+    initialName: String = "",
+    initialColor: Int = CATEGORY_COLORS[4],
+    onDismiss: () -> Unit,
+    onSave: (name: String, color: Int) -> Unit,
+    onDelete: (() -> Unit)? = null
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var selectedColor by remember(initialColor) { mutableIntStateOf(initialColor) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    if (showDeleteConfirm && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete Category?") },
+            text = {
+                Text("Transactions assigned to \"${initialName}\" will become Uncategorized. This won't delete any transactions.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(
-                text = "New Category",
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    fontWeight = FontWeight.Bold
+                )
+                if (onDelete != null) {
+                    TextButton(
+                        onClick = { showDeleteConfirm = true },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Delete,
+                            contentDescription = "Delete Category",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(" Delete")
+                    }
+                }
+            }
         },
         text = {
             Column(
@@ -71,7 +138,7 @@ fun CreateCategoryDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Category name (e.g. Health, Pets)") },
+                    label = { Text("Category name (e.g. Health, Vegetables)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -119,10 +186,10 @@ fun CreateCategoryDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onCreate(name.trim(), selectedColor) },
+                onClick = { onSave(name.trim(), selectedColor) },
                 enabled = name.trim().isNotBlank()
             ) {
-                Text("Create")
+                Text(confirmLabel)
             }
         },
         dismissButton = {

@@ -94,6 +94,8 @@ object SmsInboxScanner {
                     val parsed = SmsTransactionParser.parse(body, sender, timestamp) ?: continue
                     val rawContent = parsed.smsRawContent ?: continue
 
+                    if (IgnoredSmsStore.isIgnored(context, rawContent)) continue
+
                     // In-memory dedup within the same scan batch (by text+window, UPI/bank ref, and amount+type+window)
                     val normalizedText = rawContent.trim().replace(Regex("""\s+"""), " ").lowercase()
                     val dedupKey = "${timestamp / 600_000L}|$normalizedText"
@@ -131,7 +133,8 @@ object SmsInboxScanner {
                         null
                     }
 
-                    toInsert.add(parsed.copy(categoryId = categoryId))
+                    val enriched = repository.applyLearnedMerchantDefaults(parsed, categoryId)
+                    toInsert.add(enriched)
                 }
             }
 

@@ -58,6 +58,10 @@ class SmsReceiver : BroadcastReceiver() {
 
             for (expense in expenses) {
                 val rawContent = expense.smsRawContent
+                if (!rawContent.isNullOrBlank() && com.example.myfinance.util.IgnoredSmsStore.isIgnored(context, rawContent)) {
+                    Log.d(TAG, "Skipping ignored non-transaction SMS")
+                    continue
+                }
                 if (!rawContent.isNullOrBlank() && expenseDao.existsBySms(rawContent, expense.date)) {
                     Log.d(TAG, "Skipping duplicate SMS transaction")
                     continue
@@ -79,8 +83,10 @@ class SmsReceiver : BroadcastReceiver() {
                     ).toInt()
                 }
 
-                expenseDao.insertExpense(expense.copy(categoryId = categoryId))
-                Log.d(TAG, "Saved SMS transaction: ${expense.transactionType} ${expense.amount} - ${expense.merchantName}")
+                val repository = com.example.myfinance.data.ExpenseRepository(expenseDao, categoryDao)
+                val enriched = repository.applyLearnedMerchantDefaults(expense, categoryId)
+                expenseDao.insertExpense(enriched)
+                Log.d(TAG, "Saved SMS transaction: ${enriched.transactionType} ${enriched.amount} - ${enriched.merchantName} (tag=${enriched.tag})")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error saving SMS expense(s) to database", e)

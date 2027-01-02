@@ -13,6 +13,9 @@ data class ImportedExpenseRecord(
     val paymentMode: String,
     val transactionType: String = "EXPENSE",
     val smsRawContent: String?,
+    val tag: String? = null,
+    val status: String = "COMPLETED",
+    val notes: String? = null
 )
 
 object ExpenseImporter {
@@ -32,6 +35,9 @@ object ExpenseImporter {
         val paymentModeIdx = headerTokens.indexOfFirst { it.contains("payment mode") || it.contains("paymentmode") || it.contains("mode") }.takeIf { it >= 0 } ?: 6
         val transactionTypeIdx = headerTokens.indexOfFirst { it.contains("transaction type") || it.contains("transactiontype") || it.contains("type") }.takeIf { it >= 0 } ?: 7
         val smsIdx = headerTokens.indexOfFirst { it.contains("sms") || it.contains("raw") }.takeIf { it >= 0 } ?: 8
+        val tagIdx = if (hasHeader) headerTokens.indexOfFirst { it == "tag" || it == "tags" }.takeIf { it >= 0 } else null
+        val statusIdx = if (hasHeader) headerTokens.indexOfFirst { it == "status" }.takeIf { it >= 0 } else null
+        val notesIdx = if (hasHeader) headerTokens.indexOfFirst { it == "notes" || it == "note" }.takeIf { it >= 0 } else null
 
         val dataLines = if (hasHeader) lines.drop(1) else lines
         val records = mutableListOf<ImportedExpenseRecord>()
@@ -66,8 +72,21 @@ object ExpenseImporter {
                 else -> "CARD"
             }
             val rawType = tokens.getOrNull(transactionTypeIdx)?.trim()?.uppercase() ?: "EXPENSE"
-            val transactionType = if (rawType == "INCOME") "INCOME" else "EXPENSE"
+            val transactionType = when (rawType) {
+                "INCOME" -> "INCOME"
+                "INVESTMENT" -> "INVESTMENT"
+                "TRANSFER" -> "TRANSFER"
+                else -> "EXPENSE"
+            }
             val smsContent = tokens.getOrNull(smsIdx)?.trim()?.takeIf { it.isNotBlank() }
+            val tag = tagIdx?.let { tokens.getOrNull(it)?.trim()?.takeIf { v -> v.isNotBlank() } }
+            val rawStatus = statusIdx?.let { tokens.getOrNull(it)?.trim()?.uppercase() } ?: "COMPLETED"
+            val status = when (rawStatus) {
+                "CANCELLED" -> "CANCELLED"
+                "REFUNDED" -> "REFUNDED"
+                else -> "COMPLETED"
+            }
+            val notes = notesIdx?.let { tokens.getOrNull(it)?.trim()?.takeIf { v -> v.isNotBlank() } }
 
             records.add(
                 ImportedExpenseRecord(
@@ -78,7 +97,10 @@ object ExpenseImporter {
                     account = account,
                     paymentMode = paymentMode,
                     transactionType = transactionType,
-                    smsRawContent = smsContent
+                    smsRawContent = smsContent,
+                    tag = tag,
+                    status = status,
+                    notes = notes
                 )
             )
         }

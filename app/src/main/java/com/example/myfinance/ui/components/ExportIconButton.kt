@@ -6,6 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.UploadFile
@@ -34,7 +35,8 @@ fun ExportIconButton(
     onImportCsv: (() -> Unit)? = null,
     onScanSms: (() -> Unit)? = null,
     isScanningSms: Boolean = false,
-    onOpenThemeDialog: (() -> Unit)? = null
+    onOpenThemeDialog: (() -> Unit)? = null,
+    onOpenSettings: (() -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -129,6 +131,21 @@ fun ExportIconButton(
                     onClick = {
                         expanded = false
                         onOpenThemeDialog()
+                    }
+                )
+            }
+            if (onOpenSettings != null) {
+                DropdownMenuItem(
+                    text = { Text("Settings & Privacy") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = null
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onOpenSettings()
                     }
                 )
             }

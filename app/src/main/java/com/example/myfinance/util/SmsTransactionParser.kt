@@ -141,6 +141,16 @@ object SmsTransactionParser {
     )
 
     private val cashWordRegex = Regex("""(?i)\bcash\b""")
+    private val atmCashWithdrawalRegex = Regex(
+        """(?i)\b(atm\s*(?:cash\s*)?(?:wdl|withdrawal|withdrawn|dispens(?:e|ed))|cash\s+withdrawn|withdrawn\s+(?:at|from)\s+(?:an?\s+)?atm|cash\s+withdrawal|cwdr|nfs\s+wdl|self\s+withdrawal|withdrawn\s+from\s+[\w\s]{0,24}\batm)\b"""
+    )
+
+    fun isAtmCashWithdrawal(messageBody: String): Boolean {
+        if (atmCashWithdrawalRegex.containsMatchIn(messageBody)) return true
+        val lower = messageBody.lowercase(Locale.US)
+        return wordMatch(lower, "atm", "cwdr") &&
+            wordMatch(lower, "withdrawn", "withdrawal", "wdl", "cash", "dispensed")
+    }
 
     // ── Stage 6: Multi-stage universal merchant/store extraction ───────────────────
 
@@ -294,13 +304,20 @@ object SmsTransactionParser {
         val boundAmount = extractBoundAmount(messageBody) ?: return null
         if (boundAmount.amount <= 0.0) return null
 
-        // Stage 5: Directional classification (EXPENSE vs INCOME)
-        val transactionType = classifyDirection(messageBody, boundAmount)
+        // Stage 5: Directional classification (EXPENSE vs INCOME vs TRANSFER for ATM cash withdrawals)
+        val rawDirection = classifyDirection(messageBody, boundAmount)
+        val isAtmWithdrawal = rawDirection == "EXPENSE" && isAtmCashWithdrawal(messageBody)
+        val transactionType = if (isAtmWithdrawal) "TRANSFER" else rawDirection
 
         // Stage 6: Account, merchant, and payment mode
         val account = extractAccount(messageBody) ?: sender?.takeIf { it.isNotBlank() } ?: "Unknown Account"
-        val merchant = extractMerchant(messageBody, transactionType)
-        val paymentMode = detectPaymentMode(messageBody)
+        val extractedMerchant = extractMerchant(messageBody, rawDirection)
+        val merchant = if (isAtmWithdrawal && isGenericMerchant(extractedMerchant)) {
+            "ATM Cash Withdrawal"
+        } else {
+            extractedMerchant
+        }
+        val paymentMode = if (isAtmWithdrawal) "CASH" else detectPaymentMode(messageBody)
 
         return Expense(
             amount = boundAmount.amount,
@@ -597,6 +614,14 @@ object SmsTransactionParser {
         val lowerMerchant = merchant.lowercase(Locale.US)
         val lowerContent = (smsContent ?: "").lowercase(Locale.US)
 
+        if (transactionType == "TRANSFER") {
+            return if (isAtmCashWithdrawal(smsContent.orEmpty()) || lowerMerchant.contains("atm")) {
+                "ATM Withdrawal"
+            } else {
+                "Transfer"
+            }
+        }
+
         if (transactionType == "INCOME") {
             return when {
                 wordMatch(lowerMerchant, "salary") || wordMatch(lowerContent, "salary") -> "Salary"
@@ -671,6 +696,7 @@ object SmsTransactionParser {
             "Bills & Utilities" -> 0xFFFFA726.toInt()
             "Entertainment" -> 0xFF26A69A.toInt()
             "Investment" -> 0xFF5C6BC0.toInt()
+            "ATM Withdrawal", "Transfer" -> 0xFF546E7A.toInt()
             "Salary" -> 0xFF4CAF50.toInt()
             "Income", "Refund", "Cashback" -> 0xFF66BB6A.toInt()
             else -> 0xFF78909C.toInt()
