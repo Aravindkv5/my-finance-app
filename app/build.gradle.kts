@@ -15,8 +15,8 @@ android {
         applicationId = "com.example.myfinance"
         minSdk = 31
         targetSdk = 37
-        versionCode = 19
-        versionName = "4.0.0"
+        versionCode = 20
+        versionName = "4.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

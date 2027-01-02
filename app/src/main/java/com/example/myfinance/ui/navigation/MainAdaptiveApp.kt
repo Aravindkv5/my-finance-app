@@ -479,6 +479,11 @@ fun MainAdaptiveApp(
                 viewModel.markAllPairsAsTransfer(potentialSelfTransfers)
                 showSelfTransferSheet = false
             },
+            onInspectExpense = { expense ->
+                showSelfTransferSheet = false
+                viewModel.selectExpense(expense.id)
+                backStack.add(NavRoute.TransactionDetail(expense.id))
+            },
             onDismiss = { showSelfTransferSheet = false }
         )
     }

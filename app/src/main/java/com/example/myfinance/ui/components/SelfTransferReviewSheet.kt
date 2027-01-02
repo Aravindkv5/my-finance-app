@@ -1,5 +1,6 @@
 package com.example.myfinance.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -22,16 +24,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.myfinance.data.Expense
 import com.example.myfinance.util.SelfTransferPair
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -44,6 +49,7 @@ fun SelfTransferReviewSheet(
     pairs: List<SelfTransferPair>,
     onMarkPairAsTransfer: (SelfTransferPair) -> Unit,
     onMarkAllAsTransfer: () -> Unit,
+    onInspectExpense: (Expense) -> Unit,
     onDismiss: () -> Unit
 ) {
     val currencyFormat = remember { NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN")) }
@@ -79,7 +85,7 @@ fun SelfTransferReviewSheet(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Same-amount debit & credit within 30 minutes",
+                        text = "Tap either transaction to inspect its SMS details",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -97,7 +103,7 @@ fun SelfTransferReviewSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height((pairs.size * 116).coerceAtMost(380).dp),
+                        .height((pairs.size * 156).coerceAtMost(420).dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(pairs, key = { "${it.debit.id}_${it.credit.id}" }) { pair ->
@@ -135,20 +141,73 @@ fun SelfTransferReviewSheet(
                                         Text("Mark Transfer")
                                     }
                                 }
-                                Text(
-                                    text = "- ${pair.debit.merchantName ?: "Unknown"} (${pair.debit.account})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "+ ${pair.credit.merchantName ?: "Income Source"} (${pair.credit.account})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF2E7D32),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+
+                                // Clickable Debit Row -> opens TransactionDetailPane
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onInspectExpense(pair.debit) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "- ${pair.debit.merchantName ?: "Unknown"} (${pair.debit.account})",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = "Inspect debit transaction",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                                // Clickable Credit Row -> opens TransactionDetailPane
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF2E7D32).copy(alpha = 0.10f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onInspectExpense(pair.credit) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "+ ${pair.credit.merchantName ?: "Income Source"} (${pair.credit.account})",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF2E7D32),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = "Inspect credit transaction",
+                                            tint = Color(0xFF2E7D32),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
                                 Text(
                                     text = dateFormat.format(Date(pair.debit.date)),
                                     style = MaterialTheme.typography.labelSmall,
