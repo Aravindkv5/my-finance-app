@@ -114,6 +114,7 @@ fun DashboardScreen(
     potentialSelfTransferCount: Int = 0,
     onReviewSelfTransfers: () -> Unit = {},
     cashWalletSummary: com.example.myfinance.util.CashWalletSummary? = null,
+    onCashWalletClick: () -> Unit = {},
 ) {
     val currencyFormat = remember { NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN")) }
     var showMonthYearPicker by remember { mutableStateOf(false) }
@@ -574,7 +575,8 @@ fun DashboardScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateItem(),
+                        .animateItem()
+                        .clickable { onCashWalletClick() },
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
@@ -623,7 +625,7 @@ fun DashboardScreen(
                                     }
                                 )
                                 Text(
-                                    text = "ATM ${currencyFormat.format(cashWalletSummary.totalWithdrawn)} • Spent ${currencyFormat.format(cashWalletSummary.totalCashSpent)}",
+                                    text = "ATM ${currencyFormat.format(cashWalletSummary.totalWithdrawn)} − Spent ${currencyFormat.format(cashWalletSummary.totalCashSpent)} • Tap to view",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -632,7 +634,7 @@ fun DashboardScreen(
                             }
                         }
                         TextButton(onClick = onAddExpenseClick) {
-                            Text("+ Log")
+                            Text("+ Add Cash")
                         }
                     }
                 }

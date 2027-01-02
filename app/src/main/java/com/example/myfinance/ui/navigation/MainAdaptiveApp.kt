@@ -243,7 +243,14 @@ fun MainAdaptiveApp(
                                 onOpenMonthlySummary = { showMonthlySummarySheet = true },
                                 potentialSelfTransferCount = potentialSelfTransfers.size,
                                 onReviewSelfTransfers = { showSelfTransferSheet = true },
-                                cashWalletSummary = cashWalletSummary
+                                cashWalletSummary = cashWalletSummary,
+                                onCashWalletClick = {
+                                    viewModel.clearAllFilters()
+                                    viewModel.selectTimeframe(Timeframe.ALL)
+                                    viewModel.selectPaymentModeFilter("CASH")
+                                    viewModel.selectExpense(null)
+                                    backStack.add(NavRoute.Transactions)
+                                }
                             )
                         }
                         is NavRoute.Transactions -> {
